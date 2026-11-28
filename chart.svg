@@ -9,16 +9,16 @@
     </linearGradient>
   </defs>
   <rect width="600" height="150" rx="12" fill="#ffffff" filter="url(#shadow2)" stroke="#e1e4e8" stroke-width="1"/>
-  <text x="20" y="24" fill="#2b3137" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600">📈 Download Growth (Actual: 195)</text>
+  <text x="20" y="24" fill="#2b3137" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="600">📈 Download Growth (Actual: 197)</text>
 
   <!-- Area sotto la linea (fix proforma: i punti di ancoraggio al bordo
        inferiore usano solo la x del primo/ultimo punto; l'ancoraggio del
        proforma generava una terna x,y,120 e l'area disegnava un
        artefatto triangolare come nel chart RiPlay) -->
-  <polygon fill="url(#fillGrad)" points="30.0,120 30.0,120.0 46.4,120.0 62.7,115.4 79.1,110.8 95.5,104.3 111.8,97.8 128.2,91.8 144.5,87.2 160.9,86.8 177.3,77.1 193.6,67.4 210.0,66.0 226.4,60.5 242.7,59.1 259.1,57.7 275.5,54.9 291.8,51.2 308.2,49.4 324.5,46.6 340.9,44.8 357.3,43.4 373.6,41.1 390.0,38.3 406.4,37.8 422.7,37.4 439.1,36.0 455.5,35.1 471.8,34.6 488.2,33.7 504.5,32.8 520.9,32.3 537.3,31.4 553.6,30.9 570.0,30.0 570.0,120" />
+  <polygon fill="url(#fillGrad)" points="30.0,120 30.0,120.0 45.9,120.0 61.8,115.4 77.6,110.9 93.5,104.5 109.4,98.1 125.3,92.1 141.2,87.6 157.1,87.1 172.9,77.5 188.8,67.9 204.7,66.5 220.6,61.1 236.5,59.7 252.4,58.3 268.2,55.6 284.1,51.9 300.0,50.1 315.9,47.4 331.8,45.5 347.6,44.2 363.5,41.9 379.4,39.1 395.3,38.7 411.2,38.2 427.1,36.9 442.9,35.9 458.8,35.5 474.7,34.6 490.6,33.7 506.5,33.2 522.4,32.3 538.2,31.8 554.1,30.9 570.0,30.0 570.0,120" />
 
   <!-- Linea principale -->
-  <polyline fill="none" stroke="#0366d6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="30.0,120.0 46.4,120.0 62.7,115.4 79.1,110.8 95.5,104.3 111.8,97.8 128.2,91.8 144.5,87.2 160.9,86.8 177.3,77.1 193.6,67.4 210.0,66.0 226.4,60.5 242.7,59.1 259.1,57.7 275.5,54.9 291.8,51.2 308.2,49.4 324.5,46.6 340.9,44.8 357.3,43.4 373.6,41.1 390.0,38.3 406.4,37.8 422.7,37.4 439.1,36.0 455.5,35.1 471.8,34.6 488.2,33.7 504.5,32.8 520.9,32.3 537.3,31.4 553.6,30.9 570.0,30.0" />
+  <polyline fill="none" stroke="#0366d6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="30.0,120.0 45.9,120.0 61.8,115.4 77.6,110.9 93.5,104.5 109.4,98.1 125.3,92.1 141.2,87.6 157.1,87.1 172.9,77.5 188.8,67.9 204.7,66.5 220.6,61.1 236.5,59.7 252.4,58.3 268.2,55.6 284.1,51.9 300.0,50.1 315.9,47.4 331.8,45.5 347.6,44.2 363.5,41.9 379.4,39.1 395.3,38.7 411.2,38.2 427.1,36.9 442.9,35.9 458.8,35.5 474.7,34.6 490.6,33.7 506.5,33.2 522.4,32.3 538.2,31.8 554.1,30.9 570.0,30.0" />
 
   <!-- Punto finale luminoso -->
   <circle cx="570.0" cy="30.0" r="4" fill="#ffffff" stroke="#0366d6" stroke-width="2.5" />
