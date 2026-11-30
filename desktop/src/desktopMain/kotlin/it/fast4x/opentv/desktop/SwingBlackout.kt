@@ -85,6 +85,25 @@ object SwingBlackout {
         java.awt.EventQueue.invokeLater { apply(window) }
     }
 
+    /**
+     * Variante che applica il ponte nero a TUTTE le finestre AWT dell'app,
+     * non solo a quella principale. Con compose.layers.type=WINDOW il video
+     * interop e le layer di Compose possono vivere in finestre native
+     * separate: se una di esse viene scoperta/ridimensionata dal sistema
+     * nasce il suo white di default, che [apply] sulla sola finestra
+     * principale non raggiungerebbe. Idempotente.
+     */
+    fun applyAll() {
+        runCatching {
+            for (w in java.awt.Window.getWindows()) {
+                if (!w.isDisplayable) continue
+                runCatching { w.background = black }
+                walk(w)
+                runCatching { w.repaint() }
+            }
+        }
+    }
+
     private fun walk(component: Component) {
         runCatching {
             if (component.background != black) component.background = black

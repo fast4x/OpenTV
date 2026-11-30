@@ -845,6 +845,17 @@ class DesktopPlayerState(
         return next
     }
 
+    /**
+     * Imposta il modo proporzioni corrente (usato dall'auto-Zoom in schermo
+     * intero: in fullscreen il video deve riempire la finestra, non lasciare
+     * bande nere). Idempotente: nessun effetto se il modo è già quello.
+     */
+    fun setVideoResizeMode(mode: VideoResizeMode) {
+        if (_videoResizeMode.value == mode) return
+        _videoResizeMode.value = mode
+        vlc.setResizeMode(mode)
+    }
+
     // ------------------------------------------------------------------
     // Tracce audio (porting della selezione Android)
     // ------------------------------------------------------------------

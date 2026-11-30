@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -114,6 +115,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import it.fast4x.opentv.data.Config
@@ -177,6 +179,15 @@ fun OpenTvDesktopApp(deps: DesktopDependencies, fullscreen: DesktopFullscreenCon
     val homeState = remember { DesktopHomeState(deps, scope) }
     val guideState = remember { DesktopGuideState(deps, scope) }
 
+    // Sessione di riproduzione a livello APP: uscendo dal player il canale
+    // continua a suonare e la barra "In riproduzione" permette di rientrare.
+    // Vive quanto l'applicazione (chiusa in onDispose), non quanto la
+    // schermata Player.
+    val playbackSession = remember { DesktopPlaybackSession(deps, scope) }
+    DisposableEffect(Unit) {
+        onDispose { playbackSession.stop() }
+    }
+
     // Mini-player (feature 11): il controller vive a livello app perché la
     // finestretta sopravvive alla schermata del player (l'utente torna in
     // Home/guida e il video prosegue in un angolo, sempre in primo piano).
@@ -196,11 +207,26 @@ fun OpenTvDesktopApp(deps: DesktopDependencies, fullscreen: DesktopFullscreenCon
     // schermo intero qui sotto non deve piu' nascondere nessuna decorazione di
     // sistema e non lascia residui nella parte alta della finestra.
 
-    when (navigator.current) {
-        Screen.Home -> DesktopHomeScreen(navigator, homeState)
-        Screen.Settings -> DesktopSettingsScreen(deps, navigator)
-        Screen.Guide -> DesktopGuideScreen(navigator, guideState)
-        Screen.Player -> DesktopPlayerScreen(deps, navigator, fullscreen, window)
+    Box(Modifier.fillMaxSize()) {
+        when (navigator.current) {
+            Screen.Home -> DesktopHomeScreen(navigator, homeState)
+            Screen.Settings -> DesktopSettingsScreen(deps, navigator)
+            Screen.Guide -> DesktopGuideScreen(navigator, guideState)
+            Screen.Player -> DesktopPlayerScreen(deps, navigator, fullscreen, window, playbackSession)
+        }
+
+        // Riproduzione in background: nelle schermate diverse dal player una
+        // barra flottante mostra il canale ancora in onda e offre rientro,
+        // play/pausa, retry e stop. Il player pieno ha già i suoi controlli.
+        if (navigator.current != Screen.Player && playbackSession.active) {
+            DesktopNowPlayingBar(
+                session = playbackSession,
+                navigator = navigator,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(18.dp),
+            )
+        }
     }
 
     // Finestretta del mini-player: fuori dalle schermate, sopravvive al
@@ -1019,10 +1045,14 @@ private fun DesktopPlayerScreen(
     navigator: DesktopNavigator,
     fullscreen: DesktopFullscreenController,
     window: Window,
+    playbackSession: DesktopPlaybackSession,
 ) {
     val channelId = navigator.playerChannelId ?: return
     val scope = rememberCoroutineScope()
-    val state = remember(channelId) { DesktopPlayerState(deps, scope, channelId) }
+    // Stato preso dalla sessione APP: uscendo dal player NON viene rilasciato,
+    // quindi audio e flusso continuano; rientrando sullo stesso canale si
+    // riaggancia la superficie video senza riaprire lo stream.
+    val state = remember(channelId) { playbackSession.stateFor(channelId) }
 
     val channel by state.currentChannel.collectAsState()
     val status by state.playback.collectAsState()
@@ -1192,6 +1222,25 @@ private fun DesktopPlayerScreen(
     val isFullscreen = fullscreen.active
     fun toggleFullscreen() = fullscreen.toggle(window)
 
+    // Auto-Zoom in schermo intero: il sorgente 16:9 in una finestra 16:10
+    // lascerebbe due bande nere sopra/sotto. Entrando in fullscreen si passa
+    // a ZOOM (copre tutto mantenendo le proporzioni) e si ripristina il modo
+    // scelto uscendo. Se l'utente tocca il pulsante proporzioni mentre è in
+    // fullscreen la sua scelta ha la precedenza e non viene sovrascritta.
+    val resizeMode by state.videoResizeMode.collectAsState()
+    var aspectTouchedInFullscreen by remember { mutableStateOf(false) }
+    var resizeModeBeforeFullscreen by remember { mutableStateOf<VideoResizeMode?>(null) }
+    LaunchedEffect(isFullscreen) {
+        if (isFullscreen) {
+            resizeModeBeforeFullscreen = resizeMode
+            if (!aspectTouchedInFullscreen) state.setVideoResizeMode(VideoResizeMode.ZOOM)
+        } else {
+            resizeModeBeforeFullscreen?.let { state.setVideoResizeMode(it) }
+            resizeModeBeforeFullscreen = null
+            aspectTouchedInFullscreen = false
+        }
+    }
+
     // Uscita dal player: riporta sempre la finestra a normale (se si era a
     // schermo intero la richiude), così la Home non resta mai fullscreen senza
     // i tasti del player (F funziona solo qui dentro).
@@ -1293,6 +1342,13 @@ private fun DesktopPlayerScreen(
         lastMouseActivity = System.currentTimeMillis()
     }
 
+    // Modalità video immersivo (solo a schermo intero con controlli nascosti):
+    // le barre escono DAL LAYOUT (non solo alpha) e la superficie video occupa
+    // davvero tutta la finestra. In modalità finestra gli slot restano invece
+    // sempre presenti: la barra del titolo deve restare raggiungibile e non
+    // vogliamo reflow continui mentre si usa il mouse.
+    val immersiveVideo = isFullscreen && !controlsVisible && !isError
+
     // I menu a tendina (timer, tracce audio, sottotitoli) vivono in finestre
     // Popup native: l'alpha della barra non li spegne. Se i controlli si
     // nascondono mentre un menu è aperto, chiudiamolo esplicitamente
@@ -1346,16 +1402,22 @@ private fun DesktopPlayerScreen(
     // programmazione, arrivo EPG): se un resize della superficie arriva
     // mentre la gerarchia Swing e' in transizione il risveglio puo'
     // perdersi e la finestra resta senza superfici vive (il "tutto bianco").
-    // Lo show/hide dei controlli NON e' più tra i casi (slot a altezza
-    // fissa: nessun reflow, solo alpha), ma la rete resta: costa nulla ed
+    // La modalità immersiva aggiunge il reflow voluto delle barre, ma la
+    // rete resta: costa nulla ed
     // e' idempotente. A OGNI transizione: subito un ponte nero sull'albero
     // AWT (SwingBlackout: le aree cancellate dal nativo diventano nere, non
     // bianche, e la scena skiko viene riportata in pipeline) e, a layout
     // concluso (500ms), il recovery completo della superficie video.
     // Entrambi senza effetto se tutto e' gia' a posto.
-    LaunchedEffect(isFullscreen, controlsVisible) {
+    LaunchedEffect(isFullscreen, controlsVisible, immersiveVideo) {
         state.blackoutWindow()
-        delay(500)
+        // Doppio risveglio: il primo copre il reflow immediato delle barre che
+        // entrano/escono dal layout (modalità immersiva), il secondo la
+        // transizione completa di fullscreen. Idempotenti e senza effetti se
+        // la superficie è già viva.
+        delay(120)
+        state.recoverVideoSurface()
+        delay(380)
         state.recoverVideoSurface()
     }
 
@@ -1427,7 +1489,10 @@ private fun DesktopPlayerScreen(
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher)
         onDispose {
             KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher)
-            state.dispose()
+            // NON si rilascia lo stato: la sessione è dell'app e continua a
+            // riprodurre quando si torna alla lista/guida (vedi
+            // DesktopPlaybackSession). Lo stop esplicito è nella barra
+            // "In riproduzione" o nella chiusura dell'app.
         }
     }
 
@@ -1435,10 +1500,15 @@ private fun DesktopPlayerScreen(
     // "heavyweight" (finestra nativa con compose.layers.type=WINDOW) che copre
     // SEMPRE il contenuto Compose e assorbe tutti i click: barre e messaggi
     // vivono quindi FUORI dall'area video, sempre visibili e cliccabili
-    // (niente overlay sopra il video). Barre in SLOT A ALTEZZA FISSA: il loro
-    // show/hide è un cambio di alpha, MAI di layout, così la superficie video
-    // non viene mai ridimensionata dall'auto-nascondimento (cura dello
-    // "sfondo bianco", vedi note sulle barre più sotto).
+    // (niente overlay sopra il video).
+    // Due modalità:
+    // - finestra (e fullscreen con controlli visibili): barre in slot a altezza
+    //   naturale, show/hide solo alpha — nessun reflow della superficie;
+    // - fullscreen con controlli nascosti (immersiveVideo): le barre scendono a
+    //   1dp (restano composte) e il video usa tutta la finestra. Il nodo
+    //   SwingPanel viene ricreato (key) a ogni transizione perché il componente
+    //   interop deve essere riagganciato alla nuova geometria; senza questo il
+    //   video resterebbe bianco/nero dopo il resize.
     Column(Modifier.fillMaxSize().background(Color.Black)) {
 
         // ---- Top bar: back + canale/EPG + preferito + schermo intero --------
@@ -1455,6 +1525,16 @@ private fun DesktopPlayerScreen(
         // voleva la vecchia fix che "non ridimensionava il video". Il campo
         // visivo guadagnato nascondendo le barre resta nero (sfondo della
         // colonna), il video mantiene la sua dimensione.
+        // Eccezione "video immersivo": A SCHERMO INTERO con controlli nascosti
+        // le barre vengono ridotte a 1dp di altezza (restano COMPOSTE, non
+        // smontate: la scena Compose deve continuare a disegnare, altrimenti
+        // il compositing con la superficie AWT del video lascia il bianco) e
+        // il video prende tutta la finestra; al primo input rientrano.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = if (immersiveVideo) 1.dp else Dp.Unspecified),
+        ) {
         Box(Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -1553,6 +1633,7 @@ private fun DesktopPlayerScreen(
                 // Riempi con feedback temporaneo nella riga dei suggerimenti.
                 IconButton(onClick = {
                     val mode = state.cycleVideoResizeMode()
+                    aspectTouchedInFullscreen = true
                     resizeHint = "Proporzioni: " + when (mode) {
                         VideoResizeMode.FIT -> "Adatta"
                         VideoResizeMode.ZOOM -> "Zoom"
@@ -1777,6 +1858,9 @@ private fun DesktopPlayerScreen(
                 // chiude e il flusso prosegue nel mini con il suo player.
                 IconButton(onClick = {
                     val id = channel?.id ?: return@IconButton
+                    // Il mini-player ha un proprio player: fermiamo la
+                    // sessione app prima di cederle il canale (mai due audio).
+                    playbackSession.stop()
                     navigator.miniPlayer?.enter(id)
                     exitPlayer()
                 }) {
@@ -1834,6 +1918,7 @@ private fun DesktopPlayerScreen(
                 )
             }
         }
+        }
 
         // ---- Area video + pannello programmazione ---------------------------
         // Il pannello EPG vive DI LATO al video (mai sopra): la superficie VLC
@@ -1841,7 +1926,10 @@ private fun DesktopPlayerScreen(
         // e ne assorbirebbe i click. Qui video e pannello si dividono la larghezza.
         Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
         Box(
-            modifier = Modifier.weight(1f).fillMaxHeight(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             // In errore la superficie esce dalla composizione: essendo un
@@ -1850,19 +1938,27 @@ private fun DesktopPlayerScreen(
             // il videoComponent() nullable va gestito FUORI dal factory, altrimenti
             // il compilatore non inferisce T ("Cannot infer type for type parameter T").
             if (status !is PlayerStatus.Error) {
-                state.videoComponent()?.let { video ->
-                    androidx.compose.ui.awt.SwingPanel<java.awt.Container>(
-                        // NERO: il default di SwingPanel e' Color.White e il
-                        // viewHolder interop lo dipinge; durante il reflow
-                        // hide/show in fullscreen le dirty-region Swing
-                        // calcolate sui bounds vecchi non ridipingono la
-                        // nuova area ed emergono i pixel BIANCHI del holder
-                        // (il "schermo bianco" persistente). Un holder nero
-                        // rende il caso peggiore nero coerente col tema.
-                        background = Color.Black,
-                        factory = { video },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                // La superficie interop va RICREATA quando le barre
+                // entrano/escono dal layout in fullscreen: il componente vlcj
+                // resta lo stesso (audio/video continuano), ma l'holder AWT
+                // deve essere ricostruito per la nuova geometria, altrimenti
+                // dopo un resize il video resta nero (o bianco) finché non si
+                // riapre il player.
+                androidx.compose.runtime.key(immersiveVideo) {
+                    state.videoComponent()?.let { video ->
+                        androidx.compose.ui.awt.SwingPanel<java.awt.Container>(
+                            // NERO: il default di SwingPanel e' Color.White e il
+                            // viewHolder interop lo dipinge; durante il reflow
+                            // hide/show in fullscreen le dirty-region Swing
+                            // calcolate sui bounds vecchi non ridipingono la
+                            // nuova area ed emergono i pixel BIANCHI del holder
+                            // (il "schermo bianco" persistente). Un holder nero
+                            // rende il caso peggiore nero coerente col tema.
+                            background = Color.Black,
+                            factory = { video },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
 
@@ -1927,6 +2023,14 @@ private fun DesktopPlayerScreen(
         // Stesso slot a altezza costante della top bar: sempre in
         // composizione, scomparsa solo visuale (alpha), superficie video mai
         // ridimensionata alla nascondita. Auto-hide in ogni modalità.
+        // In video immersivo (fullscreen + controlli nascosti) anche questa
+        // barra scende a 0dp di altezza restando composta (stessa cura del
+        // compositing della top bar), così il video usa l'intera finestra.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = if (immersiveVideo) 1.dp else Dp.Unspecified),
+        ) {
         Box(Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -1977,6 +2081,7 @@ private fun DesktopPlayerScreen(
                         .pointerInput(Unit) { detectTapGestures { } },
                 )
             }
+        }
         }
     }
 }

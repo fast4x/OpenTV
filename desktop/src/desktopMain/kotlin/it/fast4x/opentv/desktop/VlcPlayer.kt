@@ -450,14 +450,13 @@ class VlcPlayer(private val onStatus: (PlayerStatus) -> Unit) {
         javax.swing.SwingUtilities.invokeLater {
             runCatching {
                 comp.revalidate()
-                // Ponte nero COMPLETO della finestra (SwingBlackout): annerisce
-                // holder interop, SkiaLayer, Canvas skiko e qualunque pannello
-                // nato dopo l'avvio, e riporta in pipeline il render skiko
-                // ridipingendo i parent dei Canvas. Copre piu' della vecchia
-                // passeggiata sui soli antenati: il bianco nasce anche nel
-                // Canvas skiko FRATELLO della catena video, non solo negli
-                // antenati.
-                SwingBlackout.apply(javax.swing.SwingUtilities.getWindowAncestor(comp))
+                // Ponte nero COMPLETO (SwingBlackout.applyAll): annerisce
+                // holder interop, SkiaLayer, Canvas skiko e qualunque finestra
+                // layer nativa nata dopo l'avvio, e riporta in pipeline il
+                // render skiko ridipingendo i parent dei Canvas. Con
+                // compose.layers.type=WINDOW il video/le layer possono vivere
+                // in finestre separate: la variante applyAll le copre tutte.
+                SwingBlackout.applyAll()
                 // paintImmediately aggira la coalescenza di RepaintManager:
                 // ridipinge SUBITO la superficie anche se la dirty-region
                 // calcolata dopo un reflow risultasse vuota.
@@ -483,10 +482,10 @@ class VlcPlayer(private val onStatus: (PlayerStatus) -> Unit) {
      * scena skiko. Idempotente ed economico; no-op se libVLC non e' disponibile.
      */
     fun blackoutWindow() {
-        val cmp = component ?: return
+        if (component == null) return
         javax.swing.SwingUtilities.invokeLater {
             runCatching {
-                SwingBlackout.apply(javax.swing.SwingUtilities.getWindowAncestor(cmp))
+                SwingBlackout.applyAll()
             }
         }
     }

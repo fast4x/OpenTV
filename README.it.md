@@ -235,14 +235,26 @@ chiudi, trascinabile, doppio click = ingrandisci) è disegnata dall'app
 nello stesso stile scuro della UI, implementata in modalità **borderless**
 per una resa identica e una transizione senza sfarfallii né sfondi bianchi.
 
+**Video immersivo** — in schermo intero, quando le barre si nascondono, il
+video **occupa l'intera finestra** (le barre restano in composizione ma
+collassate a 1dp, così il compositing con la superficie VLC non produce lo
+schermo bianco) e viene applicato automaticamente **Zoom** per eliminare le
+bande nere del 16:9 su schermi 16:10; il pulsante proporzioni continua a
+permettere Adatta/Zoom/Riempi e la scelta manuale ha la precedenza.
+
 Le barre del player **spariscono dopo 4 secondi di inattività in ogni
 modalità** (finestra e schermo intero); a schermo intero viene nascosto
 anche il cursore; il primo movimento del mouse o un tasto qualsiasi le rende
-di nuovo visibili. Le barre vivono in **slot a dimensione fissa** fuori
-dall'area video: nasconderle è un effetto puramente grafico (dissolvenza) e
-la superficie video **non viene mai ridimensionata né coperta** — le zone
-lasciate libere restano nere, coerenti col tema. In modalità finestra la
-barra del titolo resta sempre disponibile per trascinare e chiudere la finestra.
+di nuovo visibili. In modalità finestra la barra del titolo resta sempre
+disponibile per trascinare e chiudere la finestra.
+
+**Riproduzione in background (desktop)** — uscendo dal player (back/Esc o
+cambio schermata) il canale **continua a suonare**: la superficie video viene
+solo staccata, non rilasciata. Nelle schermate Home/Guida/Impostazioni compare
+in basso a destra una barra **In riproduzione** con nome canale, play/pausa,
+"Riprova" in caso di errore, stop e **Apri** per rientrare nel player sullo
+stesso canale senza riaprire lo stream. Scegliendo un altro canale la sessione
+precedente viene chiusa e parte la nuova (un solo audio attivo).
 
 **Zapping numerico (desktop)** — ogni canale ha un numero "stile TV" (la sua
 posizione nella playlist, mostrato sulle card e nelle righe): nel player

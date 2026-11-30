@@ -125,7 +125,11 @@ One app for every device: **phones and tablets**, **Android TV / TV boxes**, Win
 
 Fullscreen is **really edge-to-edge**: the desktop window drops the system decorations and the title bar (minimize/maximize/close, draggable, double-click = maximize) is drawn by the app in the same dark style as the UI. It is implemented borderless (window bounds are moved to screen bounds) for identical rendering and a transition without flicker or white flashes.
 
-Player bars **fade out after 4 seconds of inactivity in every mode** (windowed and fullscreen); in fullscreen the cursor hides too, and the first mouse move or any key brings everything back. The bars live in **fixed-size slots** outside the video area: hiding them is a purely graphical effect (a fade) and the video surface is **never resized or covered** — the spots left free stay black, consistent with the theme. In windowed mode the title bar stays available to drag and close the window.
+**Immersive video** — in fullscreen, when the bars hide, the video **fills the whole window** (the bars stay composed but collapse to 1dp, so the compositing with the VLC surface never turns white) and **Zoom** is applied automatically to remove the 16:9 letterbox on 16:10 screens; the aspect button still cycles Fit/Zoom/Fill and a manual choice takes precedence.
+
+Player bars **fade out after 4 seconds of inactivity in every mode** (windowed and fullscreen); in fullscreen the cursor hides too, and the first mouse move or any key brings everything back. In windowed mode the title bar stays available to drag and close the window.
+
+**Background playback (desktop)** — leaving the player (back/Esc or switching screen) keeps the channel **playing**: the video surface is only detached, never released. On Home/Guide/Settings a bottom-right **Now playing** bar shows the channel name with play/pause, retry on error, stop and **Open** to return to the player on the same channel without reopening the stream. Choosing another channel closes the previous session and starts the new one (one audio at a time).
 
 **Numeric zapping** — every channel has a TV-style number (its position in the playlist, shown on cards and rows): in the player, type the channel digits ("103") and channel 103 of the playlist opens on the fly. The digits appear in a chip in the bar together with the destination channel name, the channel tunes when the buffer expires (1.2s) or on Enter, backspace corrects.
 
