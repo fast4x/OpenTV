@@ -126,6 +126,7 @@ import it.fast4x.opentv.data.model.ProgrammeReminder
 import it.fast4x.opentv.data.model.SourceProfile
 import it.fast4x.opentv.data.model.UNCATEGORIZED_GROUP
 import it.fast4x.opentv.data.model.channelGroupKeys
+import it.fast4x.opentv.data.model.channelNumbers
 import it.fast4x.opentv.data.repository.CatchupDay
 import it.fast4x.opentv.data.repository.CatchupProgramme
 import it.fast4x.opentv.data.repository.CatchupSession
@@ -487,6 +488,10 @@ private fun ChannelList(
         ?.let { "Preferiti · ${it.name}" }
         ?: "Preferiti"
 
+    // Numerazione "stile TV" (posizione 1-based nella playlist): la stessa
+    // usata dallo zapping numerico del player e dalle card dell'app Android.
+    val numberById = remember(ui.allChannels) { channelNumbers(ui.allChannels) }
+
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         if (ui.fromCache) {
             item {
@@ -511,6 +516,7 @@ private fun ChannelList(
                     items(ui.favoriteChannels, key = { it.id }) { channel ->
                         ChannelCard(
                             channel = channel,
+                            channelNumber = numberById[channel.id],
                             isFavorite = true,
                             epgTitle = ui.epgNow[channel.id]?.title,
                             onClick = { navigator.openPlayer(channel.id) },
@@ -530,6 +536,7 @@ private fun ChannelList(
                     items(ui.recents, key = { it.id }) { channel ->
                         ChannelCard(
                             channel = channel,
+                            channelNumber = numberById[channel.id],
                             isFavorite = channel.id in ui.favorites,
                             epgTitle = ui.epgNow[channel.id]?.title,
                             onClick = { navigator.openPlayer(channel.id) },
@@ -560,6 +567,7 @@ private fun ChannelList(
             items(ui.favoriteResults, key = { it.id }) { channel ->
                 ChannelRow(
                     channel = channel,
+                    channelNumber = numberById[channel.id],
                     isFavorite = true,
                     epgTitle = ui.epgNow[channel.id]?.title,
                     onClick = { navigator.openPlayer(channel.id) },
@@ -576,6 +584,7 @@ private fun ChannelList(
             items(ui.groupChannels, key = { it.id }) { channel ->
                 ChannelRow(
                     channel = channel,
+                    channelNumber = numberById[channel.id],
                     isFavorite = channel.id in ui.favorites,
                     epgTitle = ui.epgNow[channel.id]?.title,
                     onClick = { navigator.openPlayer(channel.id) },
@@ -589,6 +598,7 @@ private fun ChannelList(
             items(ui.filteredChannels, key = { it.id }) { channel ->
                 ChannelRow(
                     channel = channel,
+                    channelNumber = numberById[channel.id],
                     isFavorite = channel.id in ui.favorites,
                     epgTitle = ui.epgNow[channel.id]?.title,
                     onClick = { navigator.openPlayer(channel.id) },
@@ -608,6 +618,7 @@ private fun ChannelList(
                 items(channels, key = { it.id }) { channel ->
                     ChannelRow(
                         channel = channel,
+                        channelNumber = numberById[channel.id],
                         isFavorite = channel.id in ui.favorites,
                         epgTitle = ui.epgNow[channel.id]?.title,
                         onClick = { navigator.openPlayer(channel.id) },
@@ -804,6 +815,7 @@ private fun Modifier.onSecondaryClickDown(onHide: (() -> Unit)?): Modifier {
 @Composable
 private fun ChannelCard(
     channel: Channel,
+    channelNumber: Int? = null,
     isFavorite: Boolean,
     epgTitle: String?,
     onClick: () -> Unit,
@@ -834,13 +846,28 @@ private fun ChannelCard(
             ChannelLogo(channel)
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = channel.name,
-            color = AppTextPrimary,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            channelNumber?.let { number ->
+                Text(
+                    text = number.toString(),
+                    color = AppPrimary,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(AppPrimary.copy(alpha = 0.16f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = channel.name,
+                color = AppTextPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
         // Seconda riga: solo il programma in onda; il genere sta nel badge.
         epgTitle?.let { programmeTitle ->
             Text(
@@ -875,6 +902,7 @@ private fun ChannelCard(
 @Composable
 private fun ChannelRow(
     channel: Channel,
+    channelNumber: Int? = null,
     isFavorite: Boolean,
     epgTitle: String?,
     onClick: () -> Unit,
@@ -906,13 +934,28 @@ private fun ChannelRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = channel.name,
-                color = AppTextPrimary,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                channelNumber?.let { number ->
+                    Text(
+                        text = number.toString(),
+                        color = AppPrimary,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(AppPrimary.copy(alpha = 0.16f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = channel.name,
+                    color = AppTextPrimary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             // Seconda riga: solo il programma in onda; il genere sta nel badge.
             epgTitle?.let { programmeTitle ->
                 Text(
@@ -1029,6 +1072,18 @@ private fun DesktopPlayerScreen(
     // Il timer è cancellato a ogni nuova cifra, come sui telecomandi veri.
     var zapBuffer by remember { mutableStateOf("") }
     var zapTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    // Anteprima del canale già corrispondente al numero parziale: il chip
+    // della barra mostra il nome, così si sa dove si sta andando prima della
+    // conferma/scadenza del buffer.
+    val zapPreview = remember(zapBuffer) {
+        val number = zapBuffer.toIntOrNull()
+        if (number == null) {
+            null
+        } else {
+            (deps.playlistRepository.state.value as? PlaylistState.Success)
+                ?.channels?.getOrNull(number - 1)
+        }
+    }
 
     fun resolveZap() {
         val number = zapBuffer.toIntOrNull()
@@ -1736,7 +1791,7 @@ private fun DesktopPlayerScreen(
                 // video: la superficie heavyweight coprirebbe ogni overlay
                 // Compose) finché il buffer non risolve o scade.
                 if (zapBuffer.isNotEmpty()) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(AppPrimary.copy(alpha = 0.18f))
@@ -1747,6 +1802,13 @@ private fun DesktopPlayerScreen(
                             color = AppPrimary,
                             style = MaterialTheme.typography.titleMedium,
                             fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            text = zapPreview?.name ?: "Nessun canale con questo numero",
+                            color = if (zapPreview != null) AppTextPrimary else AppTextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Spacer(Modifier.width(4.dp))

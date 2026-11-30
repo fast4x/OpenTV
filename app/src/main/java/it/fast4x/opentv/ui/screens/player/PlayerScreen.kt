@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,8 +74,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,6 +95,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,6 +113,7 @@ import it.fast4x.opentv.R
 import it.fast4x.opentv.data.model.Channel
 import it.fast4x.opentv.data.model.Programme
 import it.fast4x.opentv.data.model.ProgrammeReminder
+import it.fast4x.opentv.data.model.channelNumberOf
 import it.fast4x.opentv.data.repository.CatchupDay
 import it.fast4x.opentv.data.repository.CatchupProgramme
 import it.fast4x.opentv.data.repository.CatchupSession
@@ -128,14 +134,20 @@ import it.fast4x.opentv.ui.theme.AppTextPrimary
 import it.fast4x.opentv.ui.theme.AppTextSecondary
 import it.fast4x.opentv.util.findActivity
 import it.fast4x.opentv.util.dayKey
+import it.fast4x.opentv.util.digitOrNull
 import it.fast4x.opentv.util.formatHourRange
 import it.fast4x.opentv.util.isTvDevice
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.ui.platform.LocalLocale
+
+/** Tempo di attesa dello zapping numerico dopo l'ultima cifra (come i TV veri). */
+private const val ZAP_TIMEOUT_MS = 1_200L
 
 /**
  * Player a schermo intero:
@@ -182,6 +194,10 @@ fun PlayerScreen(
     // campanelli del foglio "Programmazione".
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
 
+    // Canali della playlist attiva: numerazione "stile TV" e zapping numerico
+    // (numero = posizione 1-based, identica alla Home e al desktop).
+    val channels by viewModel.channels.collectAsStateWithLifecycle()
+
     // Rivedi (catch-up La7 Play): sessione attiva, giorni caricati, stato di
     // caricamento ed errore; il pannello si apre con lo stesso schema degli
     // altri fogli e carica la guida alla prima apertura.
@@ -212,6 +228,9 @@ fun PlayerScreen(
     var showSleepTimer by remember { mutableStateOf(false) }
     var showAudioTracks by remember { mutableStateOf(false) }
     var showSubtitles by remember { mutableStateOf(false) }
+    // Tastierino numerico a schermo: zapping numerico anche senza tasti
+    // numerici (telefoni touch, telecomandi minimali).
+    var showChannelPad by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
 
     //
@@ -226,6 +245,27 @@ fun PlayerScreen(
     // Feedback breve del modo attivo: etichetta transitoria in alto a destra.
     var resizeFeedbackTick by remember { mutableIntStateOf(0) }
 
+    // ------------------------------------------------------------------
+    // Zapping numerico (telecomando / tastiera fisica / TV box)
+    // ------------------------------------------------------------------
+    // Le cifre digitate si accumulano in [zapBuffer] e sintonizzano il canale
+    // alla scadenza del buffer o con Invio; Backspace corregge. [zapPreview]
+    // è il canale già corrispondente al numero parziale (anteprima OSD) e
+    // [osdText] il banner transitorio di conferma/errore.
+    val scope = rememberCoroutineScope()
+    var zapBuffer by remember { mutableStateOf("") }
+    var zapJob by remember { mutableStateOf<Job?>(null) }
+    var osdText by remember { mutableStateOf<String?>(null) }
+    var osdTick by remember { mutableIntStateOf(0) }
+
+    val currentChannelNumber = remember(channel?.id, channels) {
+        channel?.let { channelNumberOf(channels, it.id) }
+    }
+    val zapNumber = zapBuffer.toIntOrNull()
+    val zapPreview = remember(zapNumber, channels) {
+        zapNumber?.let { viewModel.channelForNumber(it) }
+    }
+
     fun showControls() {
         controlsVisible = true
         interactionTick++
@@ -239,6 +279,70 @@ fun PlayerScreen(
         }
         resizeFeedbackTick++
         showControls()
+    }
+
+    /** Banner OSD transitorio (zapping, cambio canale, numero inesistente). */
+    fun showOsd(text: String) {
+        if (text.isBlank()) return
+        osdText = text
+        osdTick++
+    }
+
+    /** Testo "CH 12 · Nome" per un canale, usando la numerazione della playlist. */
+    fun channelOsdText(target: Channel?): String {
+        if (target == null) return ""
+        val number = channelNumberOf(channels, target.id)
+            ?: channelNumberOf(viewModel.channels.value, target.id)
+        return if (number != null) {
+            "${context.getString(R.string.channel_number_short, number)} · ${target.name}"
+        } else {
+            target.name
+        }
+    }
+
+    /** Annulla il numero in composizione (cambio canale, Back, conferma). */
+    fun clearZap() {
+        zapBuffer = ""
+        zapJob?.cancel()
+        zapJob = null
+    }
+
+    /** Conferma lo zapping numerico: sintonizza o segnala il numero mancante. */
+    fun resolveZap() {
+        val number = zapBuffer.toIntOrNull()
+        clearZap()
+        if (number == null) return
+        val target = viewModel.channelForNumber(number)
+        if (target != null && viewModel.tuneToNumber(number)) {
+            showOsd(channelOsdText(target))
+        } else {
+            showOsd(context.getString(R.string.zap_channel_not_found, number))
+        }
+    }
+
+    /** Aggiunge una cifra al buffer e (ri)arma il timeout di sintonia. */
+    fun zapDigit(digit: Char) {
+        val maxLength = channels.size
+            .takeIf { it > 0 }
+            ?.toString()?.length
+            ?.coerceAtLeast(2) ?: 3
+        zapBuffer = if (zapBuffer.length >= maxLength) digit.toString() else zapBuffer + digit
+        zapJob?.cancel()
+        zapJob = scope.launch {
+            delay(ZAP_TIMEOUT_MS)
+            resolveZap()
+        }
+    }
+
+    /**
+     * Canale successivo/precedente mostrando il banner OSD senza aprire i
+     * controlli: è la modalità "zapping" delle frecce laterali a controlli
+     * nascosti e dei tasti media next/prev.
+     */
+    fun stepChannelOsd(delta: Int) {
+        clearZap()
+        viewModel.switchChannel(delta)
+        showOsd(channelOsdText(viewModel.currentChannel.value))
     }
 
     val isError = playback is PlaybackStatus.Error
@@ -257,6 +361,14 @@ fun PlayerScreen(
         if (resizeFeedbackTick > 0) {
             delay(1_500L)
             resizeFeedbackTick = 0
+        }
+    }
+
+    // Il banner OSD dello zapping scompare da solo, come sui TV veri.
+    LaunchedEffect(osdTick) {
+        if (osdText != null) {
+            delay(2_200L)
+            osdText = null
         }
     }
 
@@ -279,31 +391,93 @@ fun PlayerScreen(
         }
     }
 
-    // Telecomando: qualunque tasto (OK, D-pad, tasti media...) fa comparire i
-    // controlli; CH+/CH- (e PageUp/PageDown) zappano il canale; i tasti media
-    // governano play/pausa. A controlli visibili il D-pad scorre fra i pulsanti
-    // e ogni pressione rinvia l'auto-nascondimento.
+    // Telecomando/tastiera "da vera TV":
+    // - CH+/CH- (e PageUp/PageDown): canale successivo/precedente con i controlli;
+    // - cifre 0-9: zapping numerico con OSD (Invio conferma, Backspace corregge);
+    // - frecce sinistra/destra a controlli nascosti: canale precedente/successivo
+    //   (telecomandi senza tasti CH);
+    // - tasti media: play/pausa e canale next/prev;
+    // - qualunque altro tasto fa comparire i controlli; a controlli visibili il
+    //   D-pad scorre fra i pulsanti e ogni pressione rinvia l'auto-nascondimento.
     val onPreviewKey: (KeyEvent) -> Boolean = { event ->
-        when (event.key) {
-            Key.Back, Key.Escape -> false
+        val digit = event.digitOrNull()
+        when {
+            event.key == Key.Back || event.key == Key.Escape -> {
+                // Con un numero a metà il Back annulla lo zapping, non esce.
+                if (zapBuffer.isEmpty()) {
+                    false
+                } else {
+                    if (event.type == KeyEventType.KeyDown) {
+                        zapBuffer = ""
+                        zapJob?.cancel()
+                        zapJob = null
+                    }
+                    true
+                }
+            }
+            digit != null -> {
+                if (event.type == KeyEventType.KeyDown) zapDigit(digit)
+                true
+            }
 
-            Key.ChannelUp, Key.PageUp -> {
+            event.key == Key.Enter || event.key == Key.NumPadEnter ||
+                event.key == Key.DirectionCenter -> {
+                if (zapBuffer.isEmpty()) {
+                    false
+                } else {
+                    if (event.type == KeyEventType.KeyUp) resolveZap()
+                    true
+                }
+            }
+
+            event.key == Key.Backspace || event.key == Key.Delete -> {
+                if (zapBuffer.isEmpty()) {
+                    false
+                } else {
+                    if (event.type == KeyEventType.KeyDown) {
+                        zapBuffer = zapBuffer.dropLast(1)
+                        zapJob?.cancel()
+                        if (zapBuffer.isNotEmpty()) {
+                            zapJob = scope.launch {
+                                delay(ZAP_TIMEOUT_MS)
+                                resolveZap()
+                            }
+                        }
+                    }
+                    true
+                }
+            }
+
+            event.key == Key.ChannelUp || event.key == Key.PageUp -> {
                 if (event.type == KeyEventType.KeyUp) {
+                    clearZap()
                     showControls()
                     viewModel.switchChannel(+1)
                 }
                 true
             }
 
-            Key.ChannelDown, Key.PageDown -> {
+            event.key == Key.ChannelDown || event.key == Key.PageDown -> {
                 if (event.type == KeyEventType.KeyUp) {
+                    clearZap()
                     showControls()
                     viewModel.switchChannel(-1)
                 }
                 true
             }
 
-            Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+            event.key == Key.MediaNext -> {
+                if (event.type == KeyEventType.KeyUp) stepChannelOsd(+1)
+                true
+            }
+
+            event.key == Key.MediaPrevious -> {
+                if (event.type == KeyEventType.KeyUp) stepChannelOsd(-1)
+                true
+            }
+
+            event.key == Key.MediaPlayPause || event.key == Key.MediaPlay ||
+                event.key == Key.MediaPause -> {
                 if (event.type == KeyEventType.KeyUp) {
                     showControls()
                     viewModel.togglePlayPause()
@@ -311,15 +485,33 @@ fun PlayerScreen(
                 true
             }
 
+            event.key == Key.DirectionLeft -> {
+                if (!controlsVisible && !isError) {
+                    if (event.type == KeyEventType.KeyUp) stepChannelOsd(-1)
+                    true
+                } else {
+                    false
+                }
+            }
+
+            event.key == Key.DirectionRight -> {
+                if (!controlsVisible && !isError) {
+                    if (event.type == KeyEventType.KeyUp) stepChannelOsd(+1)
+                    true
+                } else {
+                    false
+                }
+            }
+
             else -> {
-                val errorNow = playback is PlaybackStatus.Error
                 when {
-                    errorNow -> false
+                    isError -> false
                     !controlsVisible -> {
                         // Il tasto serve solo a far comparire i controlli.
                         if (event.type == KeyEventType.KeyDown) showControls()
                         true
                     }
+
                     else -> {
                         // Visibili: ogni pressione rinvia l'auto-nascondimento,
                         // il ritorno false lascia scorrere il D-pad.
@@ -435,8 +627,13 @@ fun PlayerScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 PlayerTopBar(
                     channel = channel,
+                    channelNumber = currentChannelNumber,
                     isFavorite = channel?.id?.let { it in favorites } ?: false,
                     onBack = onBack,
+                    onOpenChannelPad = {
+                        showControls()
+                        showChannelPad = true
+                    },
                     onCycleResize = ::cycleResizeMode,
                     audioAvailable = audioTracks.size > 1,
                     onOpenAudioTracks = {
@@ -571,6 +768,28 @@ fun PlayerScreen(
             }
         }
 
+        // Tastierino numerico a schermo (zapping senza tasti numerici):
+        // digita/scegli il numero con D-pad o tocco, "Sintonizza" apre il
+        // canale. Stessa numerazione del telecomando e delle card.
+        if (showChannelPad) {
+            ChannelNumberPad(
+                maxDigits = channels.size
+                    .takeIf { it > 0 }
+                    ?.toString()?.length
+                    ?.coerceAtLeast(2) ?: 3,
+                channelLookup = viewModel::channelForNumber,
+                onConfirm = { number ->
+                    showChannelPad = false
+                    if (viewModel.tuneToNumber(number)) {
+                        showOsd(channelOsdText(viewModel.channelForNumber(number)))
+                    } else {
+                        showOsd(context.getString(R.string.zap_channel_not_found, number))
+                    }
+                },
+                onDismiss = { showChannelPad = false },
+            )
+        }
+
         // Etichetta transitoria del modo proporzioni: sopra il gradiente,
         // ben leggibile anche con i controlli nascosti.
         androidx.compose.animation.AnimatedVisibility(
@@ -598,6 +817,62 @@ fun PlayerScreen(
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
+            }
+        }
+
+        // OSD dello zapping numerico: cifre grandi con anteprima del canale e
+        // banner di conferma/errore. Vive sopra tutto (anche sull'overlay di
+        // errore) ed è visibile pure a controlli nascosti: è il feedback
+        // principale quando si usa solo il telecomando.
+        if (zapBuffer.isNotEmpty() || osdText != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 72.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (zapBuffer.isNotEmpty()) {
+                    Surface(
+                        color = Color(0xE610131A),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = zapBuffer,
+                                color = Color.White,
+                                style = MaterialTheme.typography.displaySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                text = zapPreview?.name ?: stringResource(R.string.zap_no_match),
+                                color = if (zapPreview != null) AppPrimary else Color(0xFFAEB9C9),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                osdText?.let { text ->
+                    Surface(
+                        color = Color(0xCC10131A),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(
+                            text = text,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -637,8 +912,10 @@ private fun PhoneTheaterMode(isTv: Boolean) {
 @Composable
 private fun PlayerTopBar(
     channel: Channel?,
+    channelNumber: Int?,
     isFavorite: Boolean,
     onBack: () -> Unit,
+    onOpenChannelPad: () -> Unit,
     onCycleResize: () -> Unit,
     audioAvailable: Boolean,
     onOpenAudioTracks: () -> Unit,
@@ -680,6 +957,23 @@ private fun PlayerTopBar(
         )
         Spacer(Modifier.width(10.dp))
 
+        // Numero "stile TV" del canale in onda: è il numero da digitare per
+        // sintonizzarlo (zapping numerico da telecomando/tastiera).
+        channelNumber?.let { number ->
+            Surface(
+                color = Color(0x33FFFFFF),
+                shape = RoundedCornerShape(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.channel_number_short, number),
+                    color = Color.White,
+                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = channel?.name.orEmpty(),
@@ -702,6 +996,14 @@ private fun PlayerTopBar(
         // Proporzioni video: cicla Adatta → Zoom → Riempi (utile per i canali
         // 4:3 e i flussi anamorfici); l'etichetta del modo attivo appare a
         // scomparsa accanto alla barra.
+        IconButton(onClick = onOpenChannelPad, modifier = Modifier.tvFocusHighlight()) {
+            Icon(
+                imageVector = Icons.Filled.Dialpad,
+                contentDescription = stringResource(R.string.zap_keypad_title),
+                tint = Color.White,
+            )
+        }
+
         IconButton(onClick = onCycleResize, modifier = Modifier.tvFocusHighlight()) {
             Icon(
                 imageVector = Icons.Filled.AspectRatio,
@@ -815,6 +1117,120 @@ private fun SleepTimerSheet(
         }
 
         Spacer(Modifier.height(28.dp))
+    }
+}
+
+/**
+ * Tastierino numerico a schermo per lo zapping: utile su telefoni touch e
+ * telecomandi senza tasti numerici. I tasti sono pulsanti veri (raggiungibili
+ * col D-pad su Android TV), il numero composto e il canale di destinazione
+ * sono mostrati in grande; "Sintonizza" conferma, "Annulla" chiude.
+ */
+@Composable
+private fun ChannelNumberPad(
+    maxDigits: Int,
+    channelLookup: (Int) -> Channel?,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    val number = input.toIntOrNull()
+    val candidate = remember(number) { number?.let(channelLookup) }
+
+    // Su Android TV il D-pad deve partire DENTRO il tastierino: il focus
+    // richiesto a mano sul primo tasto è deterministico su ogni box (stesso
+    // schema dei menu della Home).
+    val firstKeyFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { firstKeyFocus.requestFocus() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.zap_keypad_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = input.ifEmpty { "—" },
+                    color = AppPrimary,
+                    style = MaterialTheme.typography.displayMedium,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    text = candidate?.name ?: stringResource(R.string.zap_no_match),
+                    color = if (candidate != null) AppTextPrimary else AppTextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(14.dp))
+                listOf(
+                    listOf("1", "2", "3"),
+                    listOf("4", "5", "6"),
+                    listOf("7", "8", "9"),
+                ).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { digit ->
+                            NumberPadKey(
+                                label = digit,
+                                modifier = if (digit == "1") {
+                                    Modifier.focusRequester(firstKeyFocus)
+                                } else {
+                                    Modifier
+                                },
+                            ) {
+                                input = if (input.length >= maxDigits) digit else input + digit
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberPadKey("⌫") { input = input.dropLast(1) }
+                    NumberPadKey("0") {
+                        input = if (input.length >= maxDigits) "0" else input + "0"
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { number?.let(onConfirm) },
+                enabled = candidate != null,
+            ) {
+                Text(stringResource(R.string.zap_tune))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.profiles_cancel))
+            }
+        },
+    )
+}
+
+/** Tasto del tastierino: pulsante focusabile (D-pad) a dimensione fissa. */
+@Composable
+private fun NumberPadKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.size(width = 68.dp, height = 52.dp),
+        contentPadding = PaddingValues(0.dp),
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            style = MaterialTheme.typography.titleLarge,
+        )
     }
 }
 

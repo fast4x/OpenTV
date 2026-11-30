@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,6 +73,9 @@ private val CardShape = RoundedCornerShape(14.dp)
  * @param useCellWidth se true la card riempie la cella della griglia (modalità ricerca).
  * @param onGroupClick callback opzionale invocata al tap sul badge genere; null = badge non interattivo.
  * @param onHide callback opzionale invocata al tap sull'icona nascondi; null = icona non mostrata.
+ * @param channelNumber numero "stile TV" del canale (posizione 1-based nella
+ *        playlist), mostrato accanto al nome: è il numero da digitare per
+ *        sintonizzarlo da telecomando/tastiera. Null = numerazione non disponibile.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -86,6 +90,7 @@ fun ChannelCard(
     onHide: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     useCellWidth: Boolean = false,
+    channelNumber: Int? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
 
@@ -224,12 +229,29 @@ fun ChannelCard(
 
         Spacer(Modifier.height(8.dp))
 
-        Text(
-            text = channel.name,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        // Numero "stile TV" + nome: il numero è quello da digitare sul
+        // telecomando/tastiera per sintonizzare il canale (zapping numerico).
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            channelNumber?.let { number ->
+                Text(
+                    text = number.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AppPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(AppPrimary.copy(alpha = 0.16f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = channel.name,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
 
         epgNow?.let { programme ->
             Spacer(Modifier.height(2.dp))

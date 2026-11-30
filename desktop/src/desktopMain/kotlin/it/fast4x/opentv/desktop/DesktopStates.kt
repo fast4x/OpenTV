@@ -47,6 +47,12 @@ data class DesktopHomeUiState(
     val loading: Boolean = true,
     val error: String? = null,
     val channels: List<Channel> = emptyList(),
+    /**
+     * Tutti i canali della playlist attiva, nell'ordine del sorgente: base
+     * della numerazione "stile TV" (numero = posizione 1-based), identica
+     * all'app Android e allo zapping numerico del player.
+     */
+    val allChannels: List<Channel> = emptyList(),
     val fromCache: Boolean = false,
     val favorites: Set<String> = emptySet(),
     val favoriteChannels: List<Channel> = emptyList(),
@@ -274,6 +280,7 @@ class DesktopHomeState(
                 loading = playlist is PlaylistState.Loading,
                 error = (playlist as? PlaylistState.Error)?.message,
                 channels = channels,
+                allChannels = (playlist as? PlaylistState.Success)?.channels.orEmpty(),
                 fromCache = (playlist as? PlaylistState.Success)?.fromCache ?: false,
                 favorites = coreState.favorites,
                 favoriteChannels = favoriteChannels,

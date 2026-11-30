@@ -190,6 +190,17 @@ La stessa UI adatta focus, dimensioni e controlli al dispositivo rilevato (D-pad
   canale successivo/precedente, i tasti play/pausa del telecomando funzionano
   sempre, e `back` prima nasconde i controlli poi esce dal player.
 
+- **Zapping numerico (Android TV, telefono, desktop)** — ogni canale ha un
+  numero "stile TV" (la sua posizione nella playlist, mostrato sulla card e
+  nella barra del player): digita le cifre con il telecomando o con una
+  tastiera fisica (es. `1` `0` `3`) e il canale parte alla scadenza del buffer
+  (1,2 s) o premendo Invio; Backspace corregge, `CH` e il nome del canale
+  compaiono in un OSD mentre digiti. In Home il numero apre direttamente il
+  canale. A controlli nascosti le frecce **←/→** e i tasti media
+  next/prev zappano mostrando il banner del canale (utile sui telecomandi
+  senza tasti CH+/CH−). Nel player il pulsante **tastierino** apre un
+  tastierino numerico a schermo, per telefoni touch e telecomandi minimali.
+
 - **Telefono** — landscape forzato + modalità immersiva a schermo intero.
 
 - **Comandi di sistema (Android)** — media session sul player: play/pausa
@@ -212,6 +223,7 @@ La stessa UI adatta focus, dimensioni e controlli al dispositivo rilevato (D-pad
 | Rotella del mouse sul video | volume (un cric = ±10, indicatore temporaneo nella barra inferiore; con il puntatore fuori dal video la rotella continua a scorrere i contenuti) |
 | `F` | schermo intero / ripristina finestra |
 | `Esc` | esce dallo schermo intero (se attivo), altrimenti torna alla lista dei canali |
+| `0`–`9` / `Invio` / `Backspace` | zapping numerico: digita il numero del canale (es. `103`) e premi Invio (o attendi 1,2 s), Backspace corregge |
 
 **Schermo intero vero** — si attiva anche dal **pulsante in barra** del
 player (icona che alterna entra/esci in base allo stato della finestra);
@@ -232,10 +244,12 @@ la superficie video **non viene mai ridimensionata né coperta** — le zone
 lasciate libere restano nere, coerenti col tema. In modalità finestra la
 barra del titolo resta sempre disponibile per trascinare e chiudere la finestra.
 
-**Zapping numerico (desktop)** — nel player digiti le cifre del canale
-("103") e al volo si apre il canale 103 della playlist: le cifre
-compaiono in un chip nella barra, il canale parte alla scadenza del
-buffer (1,2s) o premendo Invio, il backspace corregge.
+**Zapping numerico (desktop)** — ogni canale ha un numero "stile TV" (la sua
+posizione nella playlist, mostrato sulle card e nelle righe): nel player
+digiti le cifre del canale ("103") e al volo si apre il canale 103 della
+playlist. Le cifre compaiono in un chip nella barra con il nome del canale di
+destinazione, il canale parte alla scadenza del buffer (1,2s) o premendo
+Invio, il backspace corregge.
 
 **Statistiche stream (desktop)** — pannello stile VLC nel player (tasto I
 o pulsante ⓘ): codec e risoluzione video, fps, codec e bitrate audio,

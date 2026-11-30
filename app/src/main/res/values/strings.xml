@@ -43,6 +43,12 @@
     <string name="player_prev">Previous channel</string>
     <string name="player_next">Next channel</string>
     <string name="player_play_pause">Play / Pause</string>
+    <!-- Numeric zapping (remote/keyboard) -->
+    <string name="channel_number_short">CH %1$d</string>
+    <string name="zap_no_match">No channel with this number</string>
+    <string name="zap_channel_not_found">Channel %1$d is not available</string>
+    <string name="zap_keypad_title">Go to channel</string>
+    <string name="zap_tune">Tune</string>
     <!-- Playback notification (feature 9) -->
     <string name="notification_live">Live</string>
     <string name="notification_channel_name">Playback</string>

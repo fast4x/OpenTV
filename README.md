@@ -101,6 +101,8 @@ One app for every device: **phones and tablets**, **Android TV / TV boxes**, Win
 
 - **TV player** — **any remote key** (OK, D-pad arrows, media keys) brings up the controls, including the **favorite** button; focus starts on play/pause and every press delays auto-hide by 4 seconds. CH+/CH− (or PageUp/PageDown) jump straight to the next/previous channel, remote play/pause always works, and `back` first hides the controls, then exits the player.
 
+- **Numeric zapping (Android TV, phone, desktop)** — every channel has a TV-style number (its position in the playlist, shown on the card and in the player bar): type the digits with the remote or a physical keyboard (e.g. `1` `0` `3`) and the channel tunes when the buffer expires (1.2 s) or on Enter; Backspace corrects, while the `CH` number and channel name appear in an on-screen display as you type. On the Home screen the number opens the channel directly. With the controls hidden, **←/→** and the next/prev media keys zap with a channel banner (handy on remotes without CH+/CH− keys). In the player, the **keypad** button opens an on-screen numeric keypad for touch phones and minimal remotes.
+
 - **Phone** — forced landscape + immersive fullscreen mode.
 
 - **System controls (Android)** — media session on the player: play/pause from the lockscreen and Bluetooth headset buttons, "next/previous track" = next/previous channel, persistent notification with the channel and on-air program plus buttons (previous, play/pause, next). Requires the notification permission on Android 13+ (requested when you open the player): denying it only removes the notification, the controls keep working.
@@ -117,6 +119,7 @@ One app for every device: **phones and tablets**, **Android TV / TV boxes**, Win
 | Mouse wheel over the video | volume (one notch = ±10, temporary indicator in the bottom bar; with the pointer outside the video the wheel keeps scrolling the content) |
 | `F` | fullscreen / restore window |
 | `Esc` | exits fullscreen (if active), otherwise returns to the channel list |
+| `0`–`9` / `Enter` / `Backspace` | numeric zapping: type the channel number (e.g. `103`) and press Enter (or wait 1.2 s), Backspace corrects |
 
 **True fullscreen** — it also activates from the **bar button** in the player (an icon that toggles enter/exit based on the window state); leaving the channel returns the window to normal mode automatically.
 
@@ -124,7 +127,7 @@ Fullscreen is **really edge-to-edge**: the desktop window drops the system decor
 
 Player bars **fade out after 4 seconds of inactivity in every mode** (windowed and fullscreen); in fullscreen the cursor hides too, and the first mouse move or any key brings everything back. The bars live in **fixed-size slots** outside the video area: hiding them is a purely graphical effect (a fade) and the video surface is **never resized or covered** — the spots left free stay black, consistent with the theme. In windowed mode the title bar stays available to drag and close the window.
 
-**Numeric zapping** — in the player, type the channel digits ("103") and channel 103 of the playlist opens on the fly: digits appear in a chip in the bar, the channel tunes when the buffer expires (1.2s) or on Enter, backspace corrects.
+**Numeric zapping** — every channel has a TV-style number (its position in the playlist, shown on cards and rows): in the player, type the channel digits ("103") and channel 103 of the playlist opens on the fly. The digits appear in a chip in the bar together with the destination channel name, the channel tunes when the buffer expires (1.2s) or on Enter, backspace corrects.
 
 **Stream statistics** — a VLC-style panel in the player (`I` key or ⓘ button): video codec and resolution, fps, audio codec and bitrate, demux bitrate and the losses reported by libVLC (frames, audio buffer, discontinuities, corrupted packets) — handy to understand why a channel stutters. Data lives in the bar, never over the video (the surface is a native component that would cover any overlay).
 

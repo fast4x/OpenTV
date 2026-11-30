@@ -34,6 +34,14 @@ data class HomeUiState(
     val loading: Boolean = true,
     val error: String? = null,
     val channels: List<Channel> = emptyList(),
+    /**
+     * Tutti i canali della playlist attiva, nell'ordine del sorgente: è la
+     * base della numerazione "stile TV" (numero = posizione 1-based).
+     * Volutamente NON filtrata (nascosti, gruppo, ricerca, solo guida):
+     * il numero di un canale non cambia quando si applica un filtro, così
+     * lo zapping da telecomando/tastiera resta coerente con le card.
+     */
+    val allChannels: List<Channel> = emptyList(),
     val fromCache: Boolean = false,
     val favorites: Set<String> = emptySet(),
     val favoriteChannels: List<Channel> = emptyList(),
@@ -262,6 +270,7 @@ class HomeViewModel(
             loading = playlist is PlaylistState.Loading,
             error = (playlist as? PlaylistState.Error)?.message,
             channels = channels,
+            allChannels = (playlist as? PlaylistState.Success)?.channels.orEmpty(),
             fromCache = (playlist as? PlaylistState.Success)?.fromCache ?: false,
             favorites = coreState.favorites,
             favoriteChannels = favoriteChannels,

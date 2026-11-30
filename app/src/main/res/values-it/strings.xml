@@ -43,6 +43,12 @@
     <string name="player_prev">Canale precedente</string>
     <string name="player_next">Canale successivo</string>
     <string name="player_play_pause">Riproduci / Pausa</string>
+    <!-- Zapping numerico (telecomando/tastiera) -->
+    <string name="channel_number_short">CH %1$d</string>
+    <string name="zap_no_match">Nessun canale con questo numero</string>
+    <string name="zap_channel_not_found">Il canale %1$d non è disponibile</string>
+    <string name="zap_keypad_title">Vai al canale</string>
+    <string name="zap_tune">Sintonizza</string>
     <!-- Notifica di riproduzione (feature 9) -->
     <string name="notification_live">In diretta</string>
     <string name="notification_channel_name">Riproduzione</string>

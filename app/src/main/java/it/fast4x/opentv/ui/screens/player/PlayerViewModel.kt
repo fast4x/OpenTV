@@ -26,6 +26,7 @@ import it.fast4x.opentv.data.model.PlaybackEngine
 import it.fast4x.opentv.data.model.PlaylistState
 import it.fast4x.opentv.data.model.Programme
 import it.fast4x.opentv.data.model.ProgrammeReminder
+import it.fast4x.opentv.data.model.channelByNumber
 import it.fast4x.opentv.data.repository.CatchupDay
 import it.fast4x.opentv.data.repository.CatchupProgramme
 import it.fast4x.opentv.data.repository.CatchupSession
@@ -51,6 +52,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -223,6 +225,43 @@ class PlayerViewModel(
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
         initialValue = emptySet(),
     )
+
+    /**
+     * Canali della playlist attiva nell'ordine del sorgente: base della
+     * numerazione "stile TV" e dello zapping numerico (numero = posizione
+     * 1-based). Esposta alla UI per mostrare il numero del canale in onda e
+     * per l'anteprima del canale mentre si digitano le cifre.
+     */
+    val channels: StateFlow<List<Channel>> = playlistRepository.state
+        .map { (it as? PlaylistState.Success)?.channels.orEmpty() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList(),
+        )
+
+    /**
+     * Canale corrispondente al [number] digitato (1-based), o null se il
+     * numero non esiste nella playlist. Usato dall'anteprima dell'OSD di
+     * zapping mentre l'utente compone il numero.
+     */
+    fun channelForNumber(number: Int): Channel? =
+        channelByNumber(
+            (playlistRepository.state.value as? PlaylistState.Success)?.channels.orEmpty(),
+            number,
+        )
+
+    /**
+     * Zapping numerico: sintonizza il canale [number] (1-based). Restituisce
+     * false quando il numero non corrisponde a nessun canale, così la UI può
+     * mostrare "canale non disponibile" senza toccare lo stream in onda.
+     * Se il canale è già quello corrente non riavvia la riproduzione.
+     */
+    fun tuneToNumber(number: Int): Boolean {
+        val target = channelForNumber(number) ?: return false
+        if (target.id != _currentChannel.value?.id) playChannel(target)
+        return true
+    }
 
     private val epgTick = flow {
         while (true) {

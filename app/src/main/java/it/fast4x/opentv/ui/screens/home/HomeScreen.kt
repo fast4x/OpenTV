@@ -46,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -67,9 +69,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -80,6 +90,8 @@ import it.fast4x.opentv.data.model.Channel
 import it.fast4x.opentv.data.model.GroupInfo
 import it.fast4x.opentv.data.model.SourceProfile
 import it.fast4x.opentv.data.model.UNCATEGORIZED_GROUP
+import it.fast4x.opentv.data.model.channelByNumber
+import it.fast4x.opentv.data.model.channelNumbers
 import it.fast4x.opentv.ui.components.ChannelCard
 import it.fast4x.opentv.ui.components.CountryMenuItems
 import it.fast4x.opentv.ui.components.countryDisplayName
@@ -96,7 +108,14 @@ import it.fast4x.opentv.ui.theme.AppPrimary
 import it.fast4x.opentv.ui.theme.AppSurface
 import it.fast4x.opentv.ui.theme.AppTextPrimary
 import it.fast4x.opentv.ui.theme.AppTextSecondary
+import it.fast4x.opentv.util.digitOrNull
 import it.fast4x.opentv.util.isTvDevice
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Tempo di attesa dello zapping numerico dopo l'ultima cifra (come i TV veri). */
+private const val ZAP_TIMEOUT_MS = 1_200L
 
 /**
  * Home dell'app: righe orizzontali stile Leanback (Ultimi visti, Preferiti,
@@ -137,12 +156,137 @@ fun HomeScreen(
 
     var searchActive by rememberSaveable { mutableStateOf(false) }
 
-    Column(
+    // ------------------------------------------------------------------
+    // Zapping numerico dalla Home (stile TV)
+    // ------------------------------------------------------------------
+    // Con telecomando/TV box o tastiera fisica le cifre digitate fuori dalla
+    // ricerca si accumulano e aprono il canale corrispondente alla scadenza
+    // del buffer (1,2 s) o con Invio; Backspace corregge. La numerazione è la
+    // stessa del player e delle card: posizione 1-based nella playlist.
+    val homeScope = rememberCoroutineScope()
+    var zapBuffer by remember { mutableStateOf("") }
+    var zapJob by remember { mutableStateOf<Job?>(null) }
+    var zapError by remember { mutableStateOf<String?>(null) }
+    var zapErrorTick by remember { mutableStateOf(0) }
+    val zapNumber = zapBuffer.toIntOrNull()
+    val zapCandidate = remember(zapNumber, state.allChannels) {
+        zapNumber?.let { channelByNumber(state.allChannels, it) }
+    }
+    // Numerazione canale -> numero, calcolata una volta per playlist: le card
+    // la usano per mostrare il numero da digitare.
+    val channelNumberById = remember(state.allChannels) {
+        channelNumbers(state.allChannels)
+    }
+
+    fun resolveHomeZap() {
+        val number = zapBuffer.toIntOrNull()
+        zapBuffer = ""
+        zapJob?.cancel()
+        zapJob = null
+        if (number == null) return
+        val target = channelByNumber(state.allChannels, number)
+        if (target == null) {
+            zapError = context.getString(R.string.zap_channel_not_found, number)
+            zapErrorTick++
+            return
+        }
+        zapError = null
+        onOpenChannel(target.id)
+    }
+
+    fun homeZapDigit(digit: Char) {
+        // Cap pratico: un numero di canale non supera le cifre della playlist
+        // (minimo 2, così anche a lista non ancora caricata si può digitare
+        // "10"); oltre il cap la cifra riparte (nuovo numero).
+        val maxLength = state.allChannels.size
+            .takeIf { it > 0 }
+            ?.toString()?.length
+            ?.coerceAtLeast(2) ?: 3
+        zapError = null
+        zapBuffer = if (zapBuffer.length >= maxLength) digit.toString()
+        else zapBuffer + digit
+        zapJob?.cancel()
+        zapJob = homeScope.launch {
+            delay(ZAP_TIMEOUT_MS)
+            resolveHomeZap()
+        }
+    }
+
+    // L'errore di zapping (numero inesistente) scompare da solo.
+    LaunchedEffect(zapErrorTick) {
+        if (zapError != null) {
+            delay(2_200L)
+            zapError = null
+        }
+    }
+
+    val onHomeKey: (KeyEvent) -> Boolean = { event ->
+        // Con la ricerca aperta le cifre appartengono al campo di testo; con
+        // un dialog aperto i tasti vanno alla finestra modale.
+        if (searchActive || channelToHide != null) {
+            false
+        } else {
+            when {
+                event.digitOrNull() != null -> {
+                    if (event.type == KeyEventType.KeyDown) homeZapDigit(event.digitOrNull()!!)
+                    true
+                }
+
+                event.key == Key.Enter || event.key == Key.NumPadEnter ||
+                    event.key == Key.DirectionCenter -> {
+                    if (zapBuffer.isEmpty()) {
+                        false
+                    } else {
+                        if (event.type == KeyEventType.KeyUp) resolveHomeZap()
+                        true
+                    }
+                }
+
+                event.key == Key.Backspace -> {
+                    if (zapBuffer.isEmpty()) {
+                        false
+                    } else {
+                        if (event.type == KeyEventType.KeyDown) {
+                            zapBuffer = zapBuffer.dropLast(1)
+                            zapJob?.cancel()
+                            if (zapBuffer.isNotEmpty()) {
+                                zapJob = homeScope.launch {
+                                    delay(ZAP_TIMEOUT_MS)
+                                    resolveHomeZap()
+                                }
+                            }
+                        }
+                        true
+                    }
+                }
+
+                event.key == Key.Back -> {
+                    // Con un numero a metà il Back annulla lo zapping.
+                    if (zapBuffer.isEmpty()) {
+                        false
+                    } else {
+                        if (event.type == KeyEventType.KeyDown) {
+                            zapBuffer = ""
+                            zapJob?.cancel()
+                            zapJob = null
+                        }
+                        true
+                    }
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(AppBackground)
-            .safeDrawingPadding(),
+            .safeDrawingPadding()
+            .onPreviewKeyEvent(onHomeKey),
     ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         HomeTopBar(
             searchActive = searchActive,
             query = state.query,
@@ -256,6 +400,7 @@ fun HomeScreen(
                     onGroupBadgeClick = onGroupBadgeClick,
                     onHideCard = onHideCard,
                     isTv = isTv,
+                    channelNumbers = channelNumberById,
                 )
             }
 
@@ -268,12 +413,66 @@ fun HomeScreen(
                     onToggleFavorite = viewModel::toggleFavorite,
                     onGroupBadgeClick = onGroupBadgeClick,
                     onHideCard = onHideCard,
+                    channelNumbers = channelNumberById,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                 )
             }
         }
+    }
+
+    // OSD dello zapping numerico: le cifre in grande e, sotto, il nome del
+    // canale che verrà aperto alla conferma/scadenza del buffer. È l'unico
+    // feedback possibile da telecomando quando la Home non ha controlli.
+    if (zapBuffer.isNotEmpty() || zapError != null) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 80.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (zapBuffer.isNotEmpty()) {
+                Surface(
+                    color = Color(0xE610131A),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = zapBuffer,
+                            color = Color.White,
+                            style = MaterialTheme.typography.displaySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            text = zapCandidate?.name ?: stringResource(R.string.zap_no_match),
+                            color = if (zapCandidate != null) AppPrimary else AppTextSecondary,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            zapError?.let { message ->
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = Color(0xCC10131A),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = message,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
     }
 
     // Conferma "nascondi canale" (feature "nascondi canali"): mai nascondere
@@ -425,6 +624,7 @@ private fun ChannelsColumn(
     onToggleFavorite: (String) -> Unit,
     onGroupBadgeClick: ((String) -> Unit)?,
     onHideCard: ((Channel) -> Unit)?,
+    channelNumbers: Map<String, Int>,
     modifier: Modifier = Modifier,
 ) {
     if (state.channels.isEmpty()) {
@@ -450,6 +650,7 @@ private fun ChannelsColumn(
                     onToggleFavorite = onToggleFavorite,
                     onGroupBadgeClick = onGroupBadgeClick,
                     onHideCard = onHideCard,
+                    channelNumbers = channelNumbers,
                 )
             }
         }
@@ -465,6 +666,7 @@ private fun ChannelsColumn(
                     onToggleFavorite = onToggleFavorite,
                     onGroupBadgeClick = onGroupBadgeClick,
                     onHideCard = onHideCard,
+                    channelNumbers = channelNumbers,
                 )
             }
         }
@@ -479,6 +681,7 @@ private fun ChannelsColumn(
                 onToggleFavorite = onToggleFavorite,
                 onGroupBadgeClick = onGroupBadgeClick,
                 onHideCard = onHideCard,
+                channelNumbers = channelNumbers,
             )
         }
     }
@@ -494,6 +697,7 @@ private fun ChannelRowSection(
     onToggleFavorite: (String) -> Unit,
     onGroupBadgeClick: ((String) -> Unit)?,
     onHideCard: ((Channel) -> Unit)?,
+    channelNumbers: Map<String, Int>,
 ) {
     Column {
         SectionHeader(title = title)
@@ -512,6 +716,7 @@ private fun ChannelRowSection(
                     onToggleFavorite = { onToggleFavorite(channel.id) },
                     onGroupClick = onGroupBadgeClick,
                     onHide = onHideCard?.let { callback -> ({ callback(channel) }) },
+                    channelNumber = channelNumbers[channel.id],
                 )
             }
         }
@@ -527,6 +732,7 @@ private fun SearchResults(
     onToggleFavorite: (String) -> Unit,
     onGroupBadgeClick: ((String) -> Unit)?,
     onHideCard: ((Channel) -> Unit)?,
+    channelNumbers: Map<String, Int>,
     modifier: Modifier = Modifier,
 ) {
     val results = when {
@@ -588,6 +794,7 @@ private fun SearchResults(
                     onGroupClick = onGroupBadgeClick,
                     onHide = onHideCard?.let { callback -> ({ callback(channel) }) },
                     useCellWidth = true,
+                    channelNumber = channelNumbers[channel.id],
                 )
             }
         }
