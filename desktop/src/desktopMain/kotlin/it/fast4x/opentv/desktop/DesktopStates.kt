@@ -609,6 +609,67 @@ class DesktopPlayerState(
     val catchupSupported: Boolean
         get() = _currentChannel.value != null && La7Catchup.slugFor(_currentChannel.value!!) != null
 
+    // -----------------------------------------------------------------
+    // Barra del tempo del Rivedi (gemella di Android): posizione e durata
+    // della replica. Valorizzate solo durante il catch-up; il live non è
+    // seekable e la UI non mostra la timeline.
+    // -----------------------------------------------------------------
+
+    /** Posizione corrente della replica in ms (0 durante il live). */
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    /** Durata della replica in ms (0 finché non è nota). */
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
+    /** True se la replica era in riproduzione quando è iniziato il trascinamento. */
+    private var scrubWasPlaying = false
+
+    /**
+     * Inizio del trascinamento della barra: mette in pausa la replica per non
+     * far competere la lettura con i salti (su desktop il video stesso fa da
+     * anteprima, vedi [scrubCatchupTo]).
+     */
+    fun beginCatchupScrub() {
+        if (_catchupSession.value == null) return
+        scrubWasPlaying = _playback.value is PlayerStatus.Playing
+        if (scrubWasPlaying) vlc.pause()
+    }
+
+    /**
+     * Salta al punto [positionMs] durante il trascinamento: libVLC aggiorna il
+     * fotogramma mostrato, quindi il video funge da anteprima del punto scelto
+     * (la superficie VLC è heavyweight e non permette overlay Compose sopra il
+     * video). La posizione esposta è aggiornata subito, senza attendere il tick.
+     */
+    fun scrubCatchupTo(positionMs: Long) {
+        if (_catchupSession.value == null) return
+        val duration = _durationMs.value
+        val target = if (duration > 0) positionMs.coerceIn(0L, duration)
+            else positionMs.coerceAtLeast(0L)
+        vlc.setTimeMs(target)
+        _positionMs.value = target
+    }
+
+    /** Fine del trascinamento: riprende se la replica era in riproduzione. */
+    fun endCatchupScrub() {
+        if (_catchupSession.value == null) return
+        if (scrubWasPlaying) vlc.resume()
+        scrubWasPlaying = false
+    }
+
+    /**
+     * Riallinea posizione/durata dal player. La durata arriva da libVLC quando
+     * disponibile, altrimenti dalla durata dichiarata della puntata.
+     */
+    private fun refreshCatchupProgress() {
+        val session = _catchupSession.value ?: return
+        val length = vlc.lengthMs()
+        _durationMs.value = length ?: (session.durationSec?.times(1000L) ?: 0L)
+        vlc.timeMs()?.let { _positionMs.value = it }
+    }
+
     /**
      * Carica la guida Rivedi del canale corrente (idempotente, come sul
      * player Android; [force] arriva dal pulsante "Riprova").
@@ -649,7 +710,15 @@ class DesktopPlayerState(
                 return@launch
             }
             _catchupError.value = null
-            _catchupSession.value = CatchupSession(programme = programme, streamUrl = stream.url)
+            _catchupSession.value = CatchupSession(
+                programme = programme,
+                streamUrl = stream.url,
+                durationSec = stream.durationSec,
+            )
+            // Timeline: parte da zero, durata di riserva dalla pagina puntata.
+            _positionMs.value = 0L
+            _durationMs.value = stream.durationSec?.times(1000L) ?: 0L
+            scrubWasPlaying = false
             val initError = vlc.initError
             if (initError != null) {
                 _playback.value = PlayerStatus.Error(initError)
@@ -675,6 +744,10 @@ class DesktopPlayerState(
         _catchupDays.value = null
         _catchupLoading.value = false
         _catchupError.value = null
+        // La timeline appartiene alla replica: tornando al live azzera.
+        _positionMs.value = 0L
+        _durationMs.value = 0L
+        scrubWasPlaying = false
     }
 
     init {
@@ -686,6 +759,16 @@ class DesktopPlayerState(
                 if (channel != null && _currentChannel.value?.id != channel.id) {
                     playChannel(channel)
                 }
+            }
+        }
+
+        // Barra del tempo del Rivedi: aggiorna posizione/durata della replica.
+        // Il tick è inerte sul live (refreshCatchupProgress esce senza sessione
+        // catch-up), quindi non costa nulla in diretta.
+        scope.launch {
+            while (true) {
+                refreshCatchupProgress()
+                delay(CATCHUP_PROGRESS_TICK_MS)
             }
         }
 
@@ -1085,6 +1168,9 @@ class DesktopPlayerState(
 
         /** Backoff crescente dei tentativi: blackout brevi si sanano da soli. */
         val RECONNECT_BACKOFF_MS = listOf(1_500L, 4_000L, 8_000L)
+
+        /** Ritmo di aggiornamento della barra del tempo del Rivedi. */
+        const val CATCHUP_PROGRESS_TICK_MS = 500L
 
         /** Messaggio d'errore del pannello Rivedi (desktop: stringa diretta). */
         const val CATCHUP_ERROR_MESSAGE =

@@ -79,6 +79,12 @@ data class CatchupStream(
 data class CatchupSession(
     val programme: CatchupProgramme,
     val streamUrl: String,
+    /**
+     * Durata dichiarata della replica (secondi), se la pagina puntata la
+     * espone. Serve alla barra del tempo del player come valore di riserva
+     * finché il motore (ExoPlayer/libVLC) non comunica la sua durata reale.
+     */
+    val durationSec: Long? = null,
 )
 
 /**

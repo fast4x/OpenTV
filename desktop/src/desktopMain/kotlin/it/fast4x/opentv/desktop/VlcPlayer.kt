@@ -397,6 +397,29 @@ class VlcPlayer(private val onStatus: (PlayerStatus) -> Unit) {
     }
 
     // ------------------------------------------------------------------
+    // Barra del tempo (Rivedi / catch-up La7): posizione, durata e salto.
+    // Le repliche sono media VOD seekable; il live resta a posizione fissa
+    // (length 0 / isSeekable false) e la UI non mostra la timeline.
+    // ------------------------------------------------------------------
+
+    /** Durata del media corrente in ms; null se non disponibile/ancora ignota. */
+    fun lengthMs(): Long? =
+        runCatching { mediaPlayer?.status()?.length() }.getOrNull()?.takeIf { it > 0 }
+
+    /** Posizione corrente in ms; null se non leggibile. */
+    fun timeMs(): Long? =
+        runCatching { mediaPlayer?.status()?.time() }.getOrNull()?.takeIf { it >= 0 }
+
+    /** True se il media corrente permette la ricerca (VOD: le repliche Rivedi). */
+    fun isSeekable(): Boolean =
+        runCatching { mediaPlayer?.status()?.isSeekable() == true }.getOrDefault(false)
+
+    /** Porta la riproduzione al tempo [ms] (no-op se libVLC non è disponibile). */
+    fun setTimeMs(ms: Long) {
+        runCatching { mediaPlayer?.controls()?.setTime(ms) }
+    }
+
+    // ------------------------------------------------------------------
     // Statistiche stream (feature "statistiche", stile VLC → Ctrl+J)
     // ------------------------------------------------------------------
 

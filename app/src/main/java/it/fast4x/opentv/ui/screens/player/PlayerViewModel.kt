@@ -298,6 +298,50 @@ class PlayerViewModel(
     val catchupSupported: Boolean
         get() = _currentChannel.value != null && La7Catchup.slugFor(_currentChannel.value!!) != null
 
+    // -----------------------------------------------------------------
+    // Barra del tempo del Rivedi: posizione e durata della replica.
+    // Sono valorizzate SOLO durante il catch-up (il live non è seekable),
+    // così la UI mostra la timeline soltanto sulle repliche on-demand.
+    // -----------------------------------------------------------------
+
+    /** Posizione corrente della replica in ms (0 durante il live). */
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    /** Durata della replica in ms (0 finché non è nota). */
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
+    /**
+     * Porta la replica al punto [positionMs] (ms dall'inizio). È un no-op sul
+     * live: la timeline è disponibile solo durante il catch-up. La posizione
+     * esposta viene aggiornata subito, senza attendere il prossimo tick, così
+     * la barra segue il dito/puntatore in modo reattivo.
+     */
+    fun seekCatchupTo(positionMs: Long) {
+        if (_catchupSession.value == null || _engine.value != Engine.EXO) return
+        val duration = _durationMs.value
+        val target = if (duration > 0) positionMs.coerceIn(0L, duration)
+            else positionMs.coerceAtLeast(0L)
+        player.seekTo(target)
+        _positionMs.value = target
+    }
+
+    /**
+     * Riallinea posizione/durata della replica leggendole dal player. La
+     * durata viene presa da ExoPlayer quando disponibile, altrimenti dalla
+     * durata dichiarata della puntata ([CatchupStream.durationSec]); la
+     * posizione non è mai negativa.
+     */
+    private fun refreshCatchupProgress() {
+        val session = _catchupSession.value ?: return
+        if (_engine.value != Engine.EXO) return
+        val fallbackDuration = session.durationSec?.times(1000L) ?: 0L
+        val playerDuration = player.duration
+        _durationMs.value = if (playerDuration > 0) playerDuration else fallbackDuration
+        _positionMs.value = player.currentPosition.coerceAtLeast(0L)
+    }
+
     /**
      * Carica la guida Rivedi del canale corrente (idempotente: no-op se già
      * in corso o già disponibile, a meno di [force] dal "Riprova").
@@ -340,7 +384,11 @@ class PlayerViewModel(
                 return@launch
             }
             _catchupError.value = null
-            _catchupSession.value = CatchupSession(programme = programme, streamUrl = stream.url)
+            _catchupSession.value = CatchupSession(
+                programme = programme,
+                streamUrl = stream.url,
+                durationSec = stream.durationSec,
+            )
             _playback.value = PlaybackStatus.Buffering
             loadMedia(channel, progressiveFallback = false)
         }
@@ -351,6 +399,8 @@ class PlayerViewModel(
         val channel = _currentChannel.value ?: return
         if (_catchupSession.value == null) return
         _catchupSession.value = null
+        _positionMs.value = 0L
+        _durationMs.value = 0L
         _playback.value = PlaybackStatus.Buffering
         if (_engine.value == Engine.EXO) loadMedia(channel, progressiveFallback = false)
     }
@@ -361,6 +411,9 @@ class PlayerViewModel(
         _catchupDays.value = null
         _catchupLoading.value = false
         _catchupError.value = null
+        // La timeline appartiene alla replica: tornando al live azzera.
+        _positionMs.value = 0L
+        _durationMs.value = 0L
     }
 
     /** Coppia (in onda adesso, a seguire) per il canale corrente. */
@@ -542,6 +595,16 @@ class PlayerViewModel(
             prefs.settings.collect { enginePref = it.playbackEngine }
         }
 
+        // Barra del tempo del Rivedi: aggiorna posizione e durata della
+        // replica a ritmo regolare. Il tick è inerte sul live (refresh non fa
+        // nulla senza sessione catch-up), quindi non costa nulla in diretta.
+        viewModelScope.launch {
+            while (true) {
+                refreshCatchupProgress()
+                delay(CATCHUP_PROGRESS_TICK_MS)
+            }
+        }
+
         // Non appena la playlist è disponibile risolve il canale richiesto
         // (utile anche dopo il ripristino del processo). Prima del primo avvio
         // legge in modo sincrono la preferenza sul motore, così la scelta
@@ -625,6 +688,10 @@ class PlayerViewModel(
                 player.setMediaItem(catchupMedia)
                 player.prepare()
                 player.playWhenReady = true
+                // Timeline della replica: posizione a zero e durata di riserva
+                // dalla pagina puntata (ExoPlayer la preciserà con il suo tick).
+                _positionMs.value = 0L
+                _durationMs.value = session.durationSec?.times(1000L) ?: 0L
                 return@launch
             }
 
@@ -995,6 +1062,9 @@ class PlayerViewModel(
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
         const val EPG_TICK_MS = 30_000L
+
+        /** Ritmo di aggiornamento della barra del tempo del Rivedi. */
+        const val CATCHUP_PROGRESS_TICK_MS = 500L
 
         /** Tentativi massimi di riconnessione per canale (feature 7). */
         const val MAX_RECONNECT_ATTEMPTS = 3

@@ -16,6 +16,24 @@ fun minutesUntil(timestamp: Long, now: Long = System.currentTimeMillis()): Int =
     TimeUnit.MILLISECONDS.toMinutes((timestamp - now).coerceAtLeast(0)).toInt()
 
 /**
+ * Formatta una durata/posizione di riproduzione (millisecondi) come
+ * "m:ss" oppure "h:mm:ss" quando la durata supera l'ora. Usata dalle barre
+ * del tempo del Rivedi (Android e desktop). I valori negativi o non validi
+ * vengono trattati come 0, così la UI non mostra mai "-1:-1".
+ */
+fun formatPlaybackTime(millis: Long): String {
+    val totalSeconds = (millis.coerceAtLeast(0L)) / 1000L
+    val seconds = (totalSeconds % 60L).toInt()
+    val minutes = ((totalSeconds / 60L) % 60L).toInt()
+    val hours = (totalSeconds / 3600L).toInt()
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
+    }
+}
+
+/**
  * Chiave del giorno civile di un istante (anno, giorno dell'anno): usata per
  * raggruppare la programmazione EPG in sezioni "Oggi" / "Domani" / data.
  */

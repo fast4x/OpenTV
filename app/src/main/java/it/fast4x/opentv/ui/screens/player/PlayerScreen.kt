@@ -62,6 +62,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -106,6 +107,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import it.fast4x.opentv.data.Config
@@ -114,6 +119,8 @@ import it.fast4x.opentv.data.model.Channel
 import it.fast4x.opentv.data.model.Programme
 import it.fast4x.opentv.data.model.ProgrammeReminder
 import it.fast4x.opentv.data.model.channelNumberOf
+import it.fast4x.opentv.data.remote.StreamTypes
+import it.fast4x.opentv.util.formatPlaybackTime
 import it.fast4x.opentv.data.repository.CatchupDay
 import it.fast4x.opentv.data.repository.CatchupProgramme
 import it.fast4x.opentv.data.repository.CatchupSession
@@ -205,7 +212,13 @@ fun PlayerScreen(
     val catchupDays by viewModel.catchupDays.collectAsStateWithLifecycle()
     val catchupLoading by viewModel.catchupLoading.collectAsStateWithLifecycle()
     val catchupError by viewModel.catchupError.collectAsStateWithLifecycle()
+    // Barra del tempo del Rivedi: posizione/durata della replica.
+    val catchupPositionMs by viewModel.positionMs.collectAsStateWithLifecycle()
+    val catchupDurationMs by viewModel.durationMs.collectAsStateWithLifecycle()
     var showCatchup by remember { mutableStateOf(false) }
+    // Punto della replica sotto il dito/puntatore mentre si trascina la barra
+    // del tempo (null = non si sta trascinando). Alimenta la miniatura.
+    var scrubTargetMs by remember { mutableStateOf<Long?>(null) }
 
     // Feature 9: il permesso notifiche (Android 13+) serve alla notifica di
     // riproduzione; negarlo non blocca nulla — la sessione media continua a
@@ -257,6 +270,10 @@ fun PlayerScreen(
     var zapJob by remember { mutableStateOf<Job?>(null) }
     var osdText by remember { mutableStateOf<String?>(null) }
     var osdTick by remember { mutableIntStateOf(0) }
+    // Tasto OK (D-pad center / Enter) usato per far comparire i controlli:
+    // consuma anche il KeyUp corrispondente, così il pulsante che riceve il
+    // focus dopo la comparsa non viene attivato per errore (play/pausa).
+    val consumeOkKeyUp = remember { mutableStateOf(false) }
 
     val currentChannelNumber = remember(channel?.id, channels) {
         channel?.let { channelNumberOf(channels, it.id) }
@@ -397,6 +414,9 @@ fun PlayerScreen(
     // - frecce sinistra/destra a controlli nascosti: canale precedente/successivo
     //   (telecomandi senza tasti CH);
     // - tasti media: play/pausa e canale next/prev;
+    // - OK (D-pad center / Enter) a controlli nascosti: fa comparire i comandi,
+    //   come un tap o una freccia (a controlli visibili attiva il pulsante
+    //   focalizzato);
     // - qualunque altro tasto fa comparire i controlli; a controlli visibili il
     //   D-pad scorre fra i pulsanti e ogni pressione rinvia l'auto-nascondimento.
     val onPreviewKey: (KeyEvent) -> Boolean = { event ->
@@ -422,11 +442,37 @@ fun PlayerScreen(
 
             event.key == Key.Enter || event.key == Key.NumPadEnter ||
                 event.key == Key.DirectionCenter -> {
-                if (zapBuffer.isEmpty()) {
-                    false
-                } else {
-                    if (event.type == KeyEventType.KeyUp) resolveZap()
-                    true
+                when {
+                    // Numero in composizione: OK/Invio conferma lo zapping.
+                    zapBuffer.isNotEmpty() -> {
+                        if (event.type == KeyEventType.KeyUp) resolveZap()
+                        true
+                    }
+                    // KeyUp che chiude la pressione usata per MOSTRARE i
+                    // controlli: va consumato, altrimenti il pulsante appena
+                    // focalizzato (play/pausa) potrebbe attivarsi da solo.
+                    event.type == KeyEventType.KeyUp && consumeOkKeyUp.value -> {
+                        consumeOkKeyUp.value = false
+                        true
+                    }
+                    // Auto-repeat del tasto mentre i controlli stanno comparendo:
+                    // consumato, così non finisce sul pulsante focalizzato.
+                    event.type == KeyEventType.KeyDown && consumeOkKeyUp.value -> true
+                    // Controlli nascosti: il tasto OK (D-pad center / Enter)
+                    // riporta a schermo l'overlay dei comandi, come le frecce
+                    // e come un tap sullo schermo.
+                    !controlsVisible && !isError -> {
+                        if (event.type == KeyEventType.KeyDown) {
+                            consumeOkKeyUp.value = true
+                            showControls()
+                        }
+                        true
+                    }
+                    // Controlli visibili: lascia agire il pulsante focalizzato.
+                    else -> {
+                        consumeOkKeyUp.value = false
+                        false
+                    }
                 }
             }
 
@@ -685,6 +731,20 @@ fun PlayerScreen(
                     onNext = {
                         showControls()
                         viewModel.switchChannel(+1)
+                    },
+                    catchupPositionMs = catchupPositionMs,
+                    catchupDurationMs = catchupDurationMs,
+                    catchupStreamUrl = catchupSession?.streamUrl,
+                    scrubTargetMs = scrubTargetMs,
+                    onScrubChange = { target ->
+                        showControls()
+                        scrubTargetMs = target
+                    },
+                    onScrubFinish = { target ->
+                        scrubTargetMs = null
+                        // Il salto avviene solo al rilascio: mentre si trascina
+                        // si mostra la miniatura, senza interrompere lo stream.
+                        viewModel.seekCatchupTo(target)
                     },
                     playFocusRequester = playFocusRequester,
                 )
@@ -1423,6 +1483,12 @@ private fun PlayerBottomControls(
     onPlayPause: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    catchupPositionMs: Long,
+    catchupDurationMs: Long,
+    catchupStreamUrl: String?,
+    scrubTargetMs: Long?,
+    onScrubChange: (Long) -> Unit,
+    onScrubFinish: (Long) -> Unit,
     playFocusRequester: FocusRequester,
 ) {
     Column(
@@ -1504,6 +1570,22 @@ private fun PlayerBottomControls(
         }
         } // fine ramo live (catchupSession == null)
 
+        // Barra del tempo della replica (Rivedi): mostra la posizione e
+        // permette di saltare a un punto qualsiasi del programma. Compare
+        // SOLO durante il catch-up e con una durata nota (il live non è
+        // seekable). Trascinando si mostra la miniatura del punto scelto.
+        if (catchupSession != null && catchupDurationMs > 0L) {
+            CatchupSeekBar(
+                positionMs = catchupPositionMs,
+                durationMs = catchupDurationMs,
+                scrubTargetMs = scrubTargetMs,
+                streamUrl = catchupStreamUrl,
+                onScrubChange = onScrubChange,
+                onScrubFinish = onScrubFinish,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+
         // Apre la programmazione del canale (solo se la guida ha dati).
         if (scheduleAvailable) {
             TextButton(
@@ -1575,6 +1657,167 @@ private fun PlayerBottomControls(
                 onClick = onNext,
             )
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Barra del tempo e miniatura del Rivedi
+// ---------------------------------------------------------------------------
+
+/**
+ * Barra del tempo della replica Rivedi: posizione corrente, durata totale e
+ * slider per saltare a un punto qualsiasi del programma. Durante il
+ * trascinamento mostra una miniatura del punto scelto ([CatchupThumbnail]);
+ * il salto effettivo avviene al rilascio (onScrubFinish), così lo stream non
+ * viene interrotto a ogni movimento del dito/puntatore.
+ */
+@Composable
+private fun CatchupSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    scrubTargetMs: Long?,
+    streamUrl: String?,
+    onScrubChange: (Long) -> Unit,
+    onScrubFinish: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    // Ultimo punto scelto: onValueChangeFinished non riceve il valore, quindi
+    // lo conserviamo così il rilascio non dipende dai tempi di ricomposizione.
+    var lastTarget by remember { mutableLongStateOf(positionMs) }
+    val shownMs = (scrubTargetMs ?: positionMs).coerceIn(0L, safeDuration)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        // Miniatura del punto sotto il dito/puntatore (solo durante il
+        // trascinamento). Se il decoder di anteprima non è disponibile resta
+        // comunque il tempo esatto mostrato ai due lati della barra.
+        AnimatedVisibility(visible = scrubTargetMs != null && streamUrl != null) {
+            val target = scrubTargetMs
+            val url = streamUrl
+            if (target != null && url != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CatchupThumbnail(
+                        streamUrl = url,
+                        positionMs = target,
+                        modifier = Modifier
+                            .width(160.dp)
+                            .height(90.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black),
+                    )
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = formatPlaybackTime(shownMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.width(52.dp),
+            )
+            Slider(
+                value = shownMs.toFloat(),
+                onValueChange = { value ->
+                    lastTarget = value.toLong()
+                    onScrubChange(lastTarget)
+                },
+                onValueChangeFinished = { onScrubFinish(lastTarget) },
+                valueRange = 0f..safeDuration.toFloat(),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp)
+                    .tvFocusHighlight(),
+            )
+            Text(
+                text = formatPlaybackTime(durationMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(52.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Miniatura del punto della replica durante il trascinamento della barra del
+ * tempo. Usa un secondo ExoPlayer silenziato, in pausa, portato al
+ * [positionMs] richiesto: ExoPlayer decodifica e mostra il fotogramma di quel
+ * punto senza toccare la riproduzione principale. Il player di anteprima è
+ * creato solo mentre la miniatura è in composizione (trascinamento) e
+ * rilasciato alla chiusura; qualunque errore resta isolato (riquadro nero)
+ * senza disturbare lo stream in onda.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+private fun CatchupThumbnail(
+    streamUrl: String,
+    positionMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val thumbPlayer = remember(streamUrl) {
+        runCatching {
+            // Stesso User-Agent "da browser" del player principale: il CDN del
+            // Rivedi risponde senza Referer ma alcuni edge filtrano gli UA di
+            // prodotto; allinearsi evita miniature nere pur col video in onda.
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(Config.DEFAULT_STREAM_USER_AGENT)
+            ExoPlayer.Builder(context.applicationContext)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+                .build()
+                .apply {
+                    volume = 0f
+                    playWhenReady = false
+                    setMediaItem(
+                        MediaItem.Builder()
+                            .setUri(streamUrl)
+                            .setMimeType(StreamTypes.guessMimeType(streamUrl))
+                            .build(),
+                    )
+                    prepare()
+                }
+        }.getOrNull()
+    }
+    val textureView = remember { mutableStateOf<android.view.TextureView?>(null) }
+    DisposableEffect(thumbPlayer) {
+        onDispose {
+            // Il TextureView non deve restare agganciato al player rilasciato.
+            val view = textureView.value
+            thumbPlayer?.let { player ->
+                if (view != null) runCatching { player.clearVideoTextureView(view) }
+                runCatching { player.release() }
+            }
+        }
+    }
+    LaunchedEffect(thumbPlayer, positionMs) {
+        thumbPlayer ?: return@LaunchedEffect
+        // seekTo prima del READY accoda il salto: ExoPlayer decodifica il
+        // fotogramma del punto quando il segmento HLS è disponibile.
+        runCatching { thumbPlayer.seekTo(positionMs) }
+    }
+    if (thumbPlayer == null) {
+        Box(modifier.background(Color.Black))
+    } else {
+        AndroidView(
+            factory = { ctx ->
+                // TextureView (non SurfaceView): il fotogramma vive nello
+                // stesso strato della finestra e si compone/clippa con la UI
+                // Compose, evitando il layering delle due superfici native.
+                android.view.TextureView(ctx).also { view ->
+                    textureView.value = view
+                    thumbPlayer.setVideoTextureView(view)
+                }
+            },
+            modifier = modifier,
+        )
     }
 }
 

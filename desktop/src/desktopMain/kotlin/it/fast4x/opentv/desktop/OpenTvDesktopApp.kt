@@ -76,6 +76,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -140,6 +141,7 @@ import it.fast4x.opentv.data.remote.ProfileExportBundle
 import it.fast4x.opentv.data.store.UserPrefsStore
 import it.fast4x.opentv.util.dayKey
 import it.fast4x.opentv.util.formatHourRange
+import it.fast4x.opentv.util.formatPlaybackTime
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import java.awt.AWTEvent
@@ -1154,6 +1156,9 @@ private fun DesktopPlayerScreen(
     val catchupDays by state.catchupDays.collectAsState()
     val catchupLoading by state.catchupLoading.collectAsState()
     val catchupError by state.catchupError.collectAsState()
+    // Barra del tempo del Rivedi: posizione/durata della replica.
+    val catchupPositionMs by state.positionMs.collectAsState()
+    val catchupDurationMs by state.durationMs.collectAsState()
     var showCatchup by remember { mutableStateOf(false) }
     val catchupSupported = channel?.let { La7Catchup.slugFor(it) } != null
     fun openCatchupPanel() {
@@ -2040,6 +2045,23 @@ private fun DesktopPlayerScreen(
                     .padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // Barra del tempo della replica (Rivedi): compare solo durante
+                // il catch-up con durata nota. Su desktop la superficie VLC è
+                // heavyweight e non permette overlay sopra il video: mentre si
+                // trascina, il video stesso mostra il fotogramma del punto
+                // scelto (scrubCatchupTo) e qui sotto compare il tempo esatto.
+                if (catchupSession != null && catchupDurationMs > 0L) {
+                    DesktopCatchupSeekBar(
+                        positionMs = catchupPositionMs,
+                        durationMs = catchupDurationMs,
+                        onScrubStart = state::beginCatchupScrub,
+                        onScrubChange = state::scrubCatchupTo,
+                        onScrubEnd = state::endCatchupScrub,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 2.dp),
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
@@ -2083,6 +2105,83 @@ private fun DesktopPlayerScreen(
             }
         }
         }
+    }
+}
+
+/**
+ * Barra del tempo della replica (Rivedi) del player desktop.
+ *
+ * Mostra posizione e durata e permette di saltare a un punto qualsiasi del
+ * programma. A differenza di Android non c'è una miniatura separata: la
+ * superficie VLC è un componente heavyweight e coprirebbe qualsiasi overlay
+ * Compose; durante il trascinamento è quindi il VIDEO STESSO a mostrare il
+ * fotogramma del punto scelto (i salti passano da [DesktopPlayerState.
+ * scrubCatchupTo]), mentre qui compare il tempo esatto. I salti sono inviati a
+ * libVLC al cambio di secondo (non a ogni pixel) per non affogare il demuxer.
+ */
+@Composable
+private fun DesktopCatchupSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onScrubStart: () -> Unit,
+    onScrubChange: (Long) -> Unit,
+    onScrubEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    var dragging by remember { mutableStateOf(false) }
+    var dragTarget by remember { mutableLongStateOf(positionMs) }
+    var lastSeekSecond by remember { mutableLongStateOf(-1L) }
+    val shownMs = (if (dragging) dragTarget else positionMs).coerceIn(0L, safeDuration)
+
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = formatPlaybackTime(shownMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.width(64.dp),
+            )
+            Slider(
+                value = shownMs.toFloat(),
+                onValueChange = { value ->
+                    if (!dragging) {
+                        dragging = true
+                        lastSeekSecond = -1L
+                        onScrubStart()
+                    }
+                    dragTarget = value.toLong()
+                    val second = dragTarget / 1000L
+                    if (second != lastSeekSecond) {
+                        lastSeekSecond = second
+                        onScrubChange(dragTarget)
+                    }
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    onScrubEnd()
+                },
+                valueRange = 0f..safeDuration.toFloat(),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+            )
+            Text(
+                text = formatPlaybackTime(durationMs),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(64.dp),
+            )
+        }
+        Text(
+            text = "Rivedi · ${formatPlaybackTime(shownMs)} / ${formatPlaybackTime(durationMs)}",
+            color = Color(0xFF6B7688),
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }
 
